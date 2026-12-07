@@ -10,8 +10,7 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 mkdir -p logs perturbed_data
 
-eval "$(conda shell.bash hook)"
-conda activate ml_ds_proj
+source env_setup.sh            # conda env (CONDA_ENV, default ml_ds_proj) or the Anaconda module
 export OMP_NUM_THREADS=1
 
 echo "Job $SLURM_JOB_ID on $(hostname) started $(date)"

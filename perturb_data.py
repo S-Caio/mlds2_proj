@@ -22,10 +22,12 @@ Burst model (per recording, per config):
       labelled activity segments of labels.txt (so they actually hit windows used
       for training/testing), non-overlapping.
     * Inside a burst, each perturbed channel c gets additive noise
-          eta = scale * sigma_c * S(alpha, beta)          (no clipping)
+          eta = clip(scale * sigma_c * S(alpha, beta), +-clip * sigma_c)
       with S ~ standard alpha-stable (Nolan S1 parameterisation, unit scale, as in
       scipy.stats.levy_stable) and sigma_c the std of channel c over all training-subject
-      recordings. Equivalently eta ~ S(alpha, beta; gamma, 0) with stable scale parameter
+      recordings, then CLIPPED to [-clip * sigma_c, +clip * sigma_c] (the threat model's maximum
+      amplitude A, see THREAT_MODEL.md; clip = None reproduces the old unbounded noise).
+      Before clipping, eta ~ S(alpha, beta; gamma, 0) with stable scale parameter
       gamma = scale * sigma_c (exact for beta = 0 or alpha != 1).
       alpha = 2 is the Gaussian case (note: S(2, 0) = N(0, 2), i.e. std = sqrt(2)*scale).
     * Channels in a pair share the burst timing (one tampered sensor), but get
@@ -71,6 +73,7 @@ GRID = dict(
     scale=[0.5, 1.0, 2.0],        # stable scale parameter gamma, in units of the channel's global std
     burst_len=[25, 50, 100],      # samples per burst (0.5 s, 1 s, 2 s at 50 Hz)
     n_bursts=[20],                # bursts per recording
+    clip=[3.0],                   # amplitude bound A in units of sigma_c (None = unbounded, old behaviour)
 )
 
 SENSORS = {"acc": ["X", "Y", "Z"], "gyro": ["X", "Y", "Z"]}
@@ -88,8 +91,9 @@ def channel_sets(max_order=2):
 
 
 def config_id(sensor, axes, p):
+    clip = "" if p.get("clip") is None else f"_c{p['clip']:g}"
     return (f"{sensor}_{''.join(axes)}__a{p['alpha']:g}_b{p['beta']:g}_s{p['scale']:g}"
-            f"_L{p['burst_len']}_n{p['n_bursts']}")
+            f"_L{p['burst_len']}_n{p['n_bursts']}{clip}")
 
 
 def build_grid(max_order=2):
@@ -202,6 +206,7 @@ def run_config(job):
     cols = [AXIS_IDX[a] for a in axes]
     other = [s for s in SENSORS if s != sensor]
     burst_rows = []
+    n_total = n_burst = 0                       # test-recording samples / samples inside a burst
 
     for (exp, user), files in sorted(_G["recs"].items()):
         # training subjects: completely clean (symlinks to the originals)
@@ -228,7 +233,12 @@ def run_config(job):
                 rec_seed(seed, exp, user, p["burst_len"], p["n_bursts"], 100 + 10 * list(SENSORS).index(sensor) + c))
             V = rng_noise.uniform(-np.pi / 2, np.pi / 2, len(idx))
             W = rng_noise.exponential(1.0, len(idx))
-            x[idx, c] += p["scale"] * sigma[c] * cms_transform(V, W, p["alpha"], p["beta"])
+            eta = p["scale"] * sigma[c] * cms_transform(V, W, p["alpha"], p["beta"])
+            if p.get("clip") is not None:
+                eta = np.clip(eta, -p["clip"] * sigma[c], p["clip"] * sigma[c])
+            x[idx, c] += eta
+        n_total += n
+        n_burst += len(idx)
 
         out_path = os.path.join(rdir, os.path.basename(files[sensor]))
         if os.path.islink(out_path):
@@ -243,7 +253,8 @@ def run_config(job):
                 channels=[f"{sensor}_{a}" for a in axes], seed=seed,
                 perturbed_users=sorted(_G["test_users"]), sigma_fit_on="train subjects",
                 sigma={f"{sensor}_{a}": float(sigma[AXIS_IDX[a]]) for a in axes}, **p,
-                n_bursts_placed=len(burst_rows), parameterisation="Nolan S1 (scipy levy_stable default)")
+                n_bursts_placed=len(burst_rows), frac_samples_perturbed=n_burst / max(n_total, 1),
+                parameterisation="Nolan S1 (scipy levy_stable default)")
     with open(done_flag, "w") as f:                                   # written last = completion marker
         json.dump(meta, f, indent=2)
     return cid, "done"

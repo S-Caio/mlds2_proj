@@ -2,3 +2,7 @@ feature_comparison.csv
 har_features_scaled.csv
 har_features.csv
 perturbed_data/
+__pycache__/
+cache/
+models/
+results/runs/

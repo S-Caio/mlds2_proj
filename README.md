@@ -6,7 +6,14 @@ We use the UCI *Smartphone-Based Recognition of Human Activities and Postural Tr
 
 1. inject noise bursts into the **raw** sensor signals (before any feature engineering), drawing the noise from **alpha-stable** distributions (Gaussian noise is the special case α = 2);
 2. turn the raw signals into the 561 standard HAPT features;
-3. *(next step)* train classifiers on clean data and measure how much accuracy drops on perturbed test data.
+3. train two compact time-series classifiers (1D-CNN, GRU) on clean raw windows and attack them with
+   **bounded** bursts, comparing random corruption with **attacker-selected** bursts under a query budget,
+   and evaluate a **median-filter defense**.
+
+The threat model (what the attacker may change, by how much, with how many queries) is specified in
+**[THREAT_MODEL.md](THREAT_MODEL.md)**. Steps 1–2 work on whole recordings and the 561 HAPT features;
+step 3 works on raw windows in memory, which is what makes a query-based attacker affordable. See
+[Attack experiments](#attack-experiments) for step 3.
 
 > If you only want to **use** the data that already exists, skip to [Loading the data](#loading-the-data).
 
@@ -19,6 +26,7 @@ We use the UCI *Smartphone-Based Recognition of Human Activities and Postural Tr
 - [The pipeline, step by step](#the-pipeline-step-by-step)
 - [How the noise is injected](#how-the-noise-is-injected)
 - [Loading the data](#loading-the-data)
+- [Attack experiments](#attack-experiments)
 - [Important design decisions](#important-design-decisions)
 - [Changing the experiment](#changing-the-experiment)
 - [Running on the cluster (SLURM)](#running-on-the-cluster-slurm)
@@ -44,7 +52,17 @@ sbatch run_perturb_data.sh
 # 3. Features for every perturbed copy      (~17 min, 18 parallel jobs)
 mkdir -p logs/featurize_logs
 sbatch run_featurize_perturbed.sh
+
+# 4. Attack experiments (independent of steps 1-3)
+mkdir -p logs/train_logs logs/attack_logs
+jt=$(sbatch --parsable run_train_classifiers.sh)          # cnn + gru, median k in {1,3,5,9}
+sbatch --dependency=afterok:$jt run_attacks.sh            # 26 array tasks
+python summarize_results.py                               # afterwards: tables + figures in results/
 ```
+
+> No access to the `ml_ds_proj` env (it lives in one person's home)? The `run_*.sh` scripts fall back to the
+> cluster's `Anaconda3` module, which already has everything the attack experiments need (incl. torch). Pick
+> another env with `CONDA_ENV=myenv sbatch ...`.
 
 Step 3 needs the output of step 1, and step 2 must have finished. To chain them automatically:
 
@@ -73,9 +91,20 @@ mlds2_proj/
 ├── perturb_data.py                 Raw data  ->  432 perturbed copies of the raw data
 ├── featurize_perturbed.py          Runs the feature pipeline on every perturbed copy
 │
+├── THREAT_MODEL.md                 The threat model, attackers and defense, in prose
+├── raw_windows.py                  RawData -> raw 6 x 128 windows (+ train-subject sigma), cached in cache/
+├── threat_model.py                 ThreatModel limits + bounded alpha-stable burst generator
+├── models.py                       Preprocessing (median + low-pass) + 1D-CNN / GRU classifiers
+├── train_classifiers.py            Trains both classifiers -> models/, results/clean_accuracy.csv
+├── run_attacks.py                  Random vs. attacker-selected bursts, defense -> results/runs/
+├── summarize_results.py            Tables + figures from results/runs/
+├── env_setup.sh                    Environment activation shared by all run_*.sh scripts
+│
 ├── run_process_data.sh             SLURM wrapper for process_data_fixed.py
 ├── run_perturb_data.sh             SLURM wrapper for perturb_data.py
 ├── run_featurize_perturbed.sh      SLURM array job for featurize_perturbed.py
+├── run_train_classifiers.sh        SLURM wrapper for train_classifiers.py
+├── run_attacks.sh                  SLURM array job for run_attacks.py (26 runs)
 │
 ├── check_pipeline.py               Compares our features with the authors' (Spearman correlations, plots)
 ├── pipeline_diagnostics.py         Deeper tests that were used to tune the feature pipeline
@@ -156,16 +185,17 @@ Mixing accelerometer and gyroscope axes is deliberately not done yet, to keep th
 In each test recording, **20 bursts** are placed at random, non-overlapping positions **inside labelled activity segments**, so they actually land in windows that get classified. During a burst, each targeted axis gets extra noise:
 
 ```
-noise = scale × σ × S(α, β)
+noise = clip( scale × σ × S(α, β),  −clip × σ,  +clip × σ )
 ```
 
-In other words, the noise follows an alpha-stable distribution with stability α, skewness β and **scale parameter γ = scale × σ** (location 0). There is **no clipping**: the noise is used exactly as drawn.
+In other words, the noise follows an alpha-stable distribution with stability α, skewness β and **scale parameter γ = scale × σ** (location 0), and is then **clipped** to the threat model's maximum amplitude A = `clip` × σ (default 3σ). Setting `clip` to `None` in `GRID` gives the old, unbounded noise.
 
 - `S(α, β)` is a standard alpha-stable random number. The lower α is, the heavier the tails, meaning rarer but more extreme spikes:
   - α = 2 → Gaussian
   - α = 1 → Cauchy
 - `σ` is that channel's standard deviation over all **training-subject** recordings. This makes the noise level comparable between the accelerometer (units of g) and the gyroscope (rad/s).
-- Because nothing is clipped, low α produces occasional **very large spikes**. For example, with `scale` = 1 and 2-second bursts on `acc_X`, the largest single noise value was about 11,000σ at α = 1.2, about 1,500σ at α = 1.5, and about 6σ at α = 2. Expect extreme outliers in the perturbed features too: scaled values reach about ±5,000 at α = 1.2, instead of roughly ±1.
+- Why the clip: without it, low α produces occasional **enormous spikes**. With `scale` = 1 and 2-second bursts on `acc_X`, the largest single noise value was about 11,000σ at α = 1.2 (scaled features up to ±5,000 instead of ±1). That violates the project's "bounded perturbation" requirement and is trivially detectable, so the results would mostly measure a few absurd outliers.
+- `config.json` also records `frac_samples_perturbed`, the fraction of test-recording samples that lie inside a burst (about 3 % for L = 25 and 12 % for L = 100), so the burst budget can be stated per unit time.
 - When two axes are attacked together, their bursts happen **at the same time** (one tampered sensor), but each axis gets its own independent noise.
 
 ### The parameter grid (36 points × 12 channel sets = 432 configs)
@@ -177,11 +207,13 @@ In other words, the noise follows an alpha-stable distribution with stability α
 | `scale` | 0.5, 1, 2 | The stable scale parameter γ, in units of σ (γ = scale × σ) |
 | `burst_len` | 25, 50, 100 samples | 0.5 s, 1 s, 2 s |
 | `n_bursts` | 20 | Bursts per recording |
+| `clip` | 3 | Amplitude bound A, in units of σ (`None` = unbounded) |
 
 ### Reading a config name
 
 ```
-acc_XZ__a1.8_b0_s2_L100_n20
+acc_XZ__a1.8_b0_s2_L100_n20_c3
+│   │    │    │  │  │    │   └─ amplitude clipped at 3σ (absent = unbounded)
 │   │    │    │  │  │    └───── 20 bursts per recording
 │   │    │    │  │  └────────── burst length = 100 samples
 │   │    │    │  └───────────── scale: γ = 2σ
@@ -194,7 +226,7 @@ acc_XZ__a1.8_b0_s2_L100_n20
 ### What's inside each config folder
 
 ```
-perturbed_data/acc_XZ__a1.8_b0_s2_L100_n20/
+perturbed_data/acc_XZ__a1.8_b0_s2_L100_n20_c3/
 ├── RawData/          Same 123 file names as dataset/RawData.
 │                     Perturbed files are real files; everything untouched
 │                     (training subjects, the other sensor, labels.txt) is a
@@ -226,7 +258,7 @@ test_clean = clean[ clean.user_Id.isin(TEST_SUBJECTS)]
 X_train, y_train = train.iloc[:, :-2], train.activity_Id
 
 # One perturbed test set (same rows, same order as test_clean)
-cfg = "acc_XZ__a1.8_b0_s2_L100_n20"
+cfg = "acc_XZ__a1.8_b0_s2_L100_n20_c3"
 test_pert = pd.read_parquet(f"perturbed_data/{cfg}/features/har_features_scaled.parquet")
 
 # Loop over many configs
@@ -241,6 +273,50 @@ raw = invert_minmax(clean, load_scaler("output/scaler_minmax.csv"))
 
 - **Columns:** the 561 named features, then `activity_Id` (1–12, see `dataset/activity_labels.txt`), then `user_Id` (1–30).
 - **Typical experiment:** train on `train`, evaluate on `test_clean` (baseline) and on each `test_pert`, and compare.
+
+---
+
+## Attack experiments
+
+Steps 1–3 answer "what does random corruption do to the 561-feature representation?". The attack experiments
+answer the project's main question: **does an attacker who chooses the burst do more damage than random
+corruption, under the same limits?** The full specification is in [THREAT_MODEL.md](THREAT_MODEL.md); in short,
+per 2.56 s window the attacker gets **one burst** of **L = 25 samples** on **≤ 2 axes of one sensor**, with
+amplitude **≤ 3σ** (clipped α-stable noise, α ∈ {1.2, 1.5, 1.8, 2}), and **Q = 100** probability queries to the
+deployed classifier.
+
+Everything here works on raw windows in memory (`raw_windows.py`, 10,929 windows: the same count as the
+authors'), so a query costs milliseconds instead of a re-run of the feature pipeline.
+
+| Script | What it does |
+|---|---|
+| `train_classifiers.py` | Trains a 1D-CNN and a GRU on 18 training subjects (3 more held out for model selection) for median kernels k ∈ {1, 3, 5, 9}; test accuracy for every test-time k -> `results/clean_accuracy.csv` |
+| `run_attacks.py` | 26 runs (13 per architecture), see below |
+| `summarize_results.py` | `results/summary.csv`, `results/curves.csv`, `results/fig_*.png` |
+
+Runs in `run_attacks.py --list`:
+
+| Experiment | Question | Compared |
+|---|---|---|
+| `main` | Does selection add vulnerability, and which choice matters? | random-1, random-Q, search-Q in modes `placement`, `dist`, `placement+dist`, `full` |
+| `alpha` | Is heavy-tailed noise worse than Gaussian at the **same amplitude bound**? | one α at a time |
+| `amp`, `burst_len`, `channels` | How does vulnerability scale with A, L, C? | random vs. search |
+| `defense` | Does median filtering help, and does it survive an attacker who knows about it? | k ∈ {1, 3, 5, 7, 9}, test-time only vs. retrained; random-1, transfer from k = 3, adaptive search |
+
+- **random-1** = one random burst (random corruption). **random-Q** = best of Q random bursts. **search-Q** =
+  20 % random exploration + local search on the best burst so far.
+- All methods in a run start from the **same random burst** (query 1), so differences are paired.
+- **ASR** (attack success rate) is computed over windows that are correctly classified on clean input;
+  `adv_acc` is accuracy over all evaluated test windows.
+- `results/runs/<run>/bursts.csv.gz` stores every final burst: channels, α, γ, and its position in the raw
+  recording (`start_in_recording`, `end_in_recording`, 0-based, end exclusive), plus whether it flipped the label.
+
+Quick local test (seconds; use tiny settings on the login node only):
+
+```bash
+python train_classifiers.py --archs cnn --median-ks 3 --epochs 2 --models-dir /tmp/m
+python run_attacks.py --only main --arch cnn --queries 10 --n-eval 200 --models-dir /tmp/m --out-dir /tmp/r
+```
 
 ---
 
@@ -266,7 +342,9 @@ These were chosen on purpose. Please keep them in mind before changing things.
    - For α < 2 the variance is infinite, so γ only sets the width of the distribution's centre.
    - For α = 2 (Gaussian) the variance is 2γ², i.e. the standard deviation is √2·γ. Keep this in mind when comparing "Gaussian" noise to other work.
 
-7. **No amplitude limit.** Noise is not clipped, so the heavy tails act in full. If you later want to model an attacker with a maximum amplitude, a clip would have to be added back to `perturb_data.py`. That would also mean the noise is no longer exactly alpha-stable.
+7. **Amplitude limit.** Noise is clipped at `clip` × σ (default 3σ), as the threat model requires a maximum amplitude. The clipped noise is therefore no longer exactly alpha-stable: it is alpha-stable noise passed through a saturating transmitter. Decision 6 describes the noise *before* the clip.
+
+8. **The median filter is already part of the preprocessing.** `har_utils.CFG["median_k"] = 3`, as in the UCI pipeline (and `k = 3` in `models.py`). The "undefended" system therefore already has a weak median filter; the defense experiments compare k = 1 (none), 3 (baseline) and larger kernels.
 
 ---
 

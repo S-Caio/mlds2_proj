@@ -14,8 +14,7 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 
-eval "$(conda shell.bash hook)"
-conda activate ml_ds_proj
+source env_setup.sh            # conda env (CONDA_ENV, default ml_ds_proj) or the Anaconda module
 export MPLBACKEND=Agg
 export OMP_NUM_THREADS=1
 
