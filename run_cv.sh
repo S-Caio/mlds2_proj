@@ -12,7 +12,9 @@
 #   run_attacks.py main + defense             -> results/runs_cv/fold<F>/
 #   stream_attack.py                          -> results/runs_cv/fold<F>/
 # Then: python bootstrap_results.py --runs results/runs_cv --out results/cv   (bootstrap over all 30 subjects)
-# logs/cv_logs/ must exist before submitting.
+# logs/cv_logs/ must exist before submitting. Re-submitting is cheap: existing models are loaded and
+# finished runs skipped. (--task-id/--n-tasks are explicit: run_attacks.py would otherwise read the
+# SLURM array id of THIS job and run only a slice of the fold's runs.)
 
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
@@ -22,7 +24,7 @@ export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 F="${SLURM_ARRAY_TASK_ID:-0}"
 echo "Job ${SLURM_ARRAY_JOB_ID:-}_${F} (fold $F) on $(hostname) started $(date)"
 python train_classifiers.py --fold "$F" --seed 0 --models-dir "models/fold$F" --results "results/cv/clean_accuracy_fold$F.csv"
-python run_attacks.py --fold "$F" --seed 0 --only main,defense --models-dir "models/fold$F" --out-dir "results/runs_cv/fold$F"
+python run_attacks.py --task-id 0 --n-tasks 1 --fold "$F" --seed 0 --only main,defense --models-dir "models/fold$F" --out-dir "results/runs_cv/fold$F"
 for A in cnn gru feat; do
     python stream_attack.py --fold "$F" --seed 0 --arch "$A" --models-dir "models/fold$F" --out-dir "results/runs_cv/fold$F"
 done
