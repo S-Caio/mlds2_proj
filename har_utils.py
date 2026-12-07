@@ -21,6 +21,7 @@ Everything that was being tuned against the authors' X_train lives in CFG:
 Set CFG[...] before calling the pipeline (or change the defaults below).
 """
 import math
+import os
 from math import acos, sqrt
 
 import numpy as np
@@ -518,3 +519,55 @@ def scale_to_unit_range(X, fit_on=None):
     lo, hi = ref.min(axis=0), ref.max(axis=0)
     span = np.where(hi - lo == 0, 1.0, hi - lo)
     return 2.0 * (np.asarray(X, dtype=float) - lo) / span - 1.0
+
+# ===========================================================================
+# Saved min-max scaler (ONE global scaler fitted on pooled training-subject rows)
+# ===========================================================================
+LABEL_COLS = ['activity_Id', 'user_Id']
+
+
+def _feature_cols(df):
+    return [c for c in df.columns if c not in LABEL_COLS]
+
+
+def fit_minmax(train_df):
+    """Per-feature (lo, hi) from the given rows -> DataFrame indexed by feature name."""
+    cols = _feature_cols(train_df)
+    X = train_df[cols].to_numpy(dtype=float)
+    return pd.DataFrame({'lo': X.min(axis=0), 'hi': X.max(axis=0)}, index=pd.Index(cols, name='feature'))
+
+
+def _span(scaler):
+    span = (scaler['hi'] - scaler['lo']).to_numpy()
+    return np.where(span == 0, 1.0, span)
+
+
+def apply_minmax(df, scaler):
+    """Raw features -> [-1, 1] (same rule as scale_to_unit_range). Label columns untouched."""
+    cols = list(scaler.index)
+    out = df.copy()
+    out[cols] = 2.0 * (df[cols].to_numpy(dtype=float) - scaler['lo'].to_numpy()) / _span(scaler) - 1.0
+    return out
+
+
+def invert_minmax(df, scaler):
+    """Scaled features -> raw features (inverse of apply_minmax)."""
+    cols = list(scaler.index)
+    out = df.copy()
+    out[cols] = (df[cols].to_numpy(dtype=float) + 1.0) / 2.0 * _span(scaler) + scaler['lo'].to_numpy()
+    return out
+
+
+def save_scaler(scaler, path):
+    scaler.to_csv(path, float_format='%.17g')
+
+
+def load_scaler(path):
+    return pd.read_csv(path, index_col='feature')
+
+
+def write_features(df, path):
+    """Write a feature table as Parquet (zstd, float64) via tmp file + rename (atomic)."""
+    tmp = path + '.tmp'
+    df.to_parquet(tmp, engine='pyarrow', compression='zstd', index=False)
+    os.replace(tmp, path)

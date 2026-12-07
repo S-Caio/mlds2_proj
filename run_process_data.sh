@@ -21,5 +21,5 @@ export MPLBACKEND=Agg
 export OMP_NUM_THREADS=1
 
 echo "Job $SLURM_JOB_ID on $(hostname) started $(date)"
-python process_data_fixed.py
+python process_data_fixed.py "$@"
 echo "Finished $(date)"

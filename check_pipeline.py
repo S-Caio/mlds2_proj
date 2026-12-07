@@ -6,7 +6,9 @@ from scipy.stats import spearmanr
 
 #%%
 # ---------------- load ----------------
-mine = pd.read_csv("output/har_features.csv")            # 561 features + activity_Id + user_Id
+from har_utils import load_scaler, invert_minmax
+mine = invert_minmax(pd.read_parquet("output/har_features_scaled.parquet"),
+                     load_scaler("output/scaler_minmax.csv"))   # raw 561 features + activity_Id + user_Id
 theirs = pd.read_csv("dataset/Train/X_train.txt", sep=r"\s+", header=None)
 y_tr = pd.read_csv("dataset/Train/y_train.txt", header=None)[0].values
 s_tr = pd.read_csv("dataset/Train/subject_id_train.txt", header=None)[0].values
@@ -59,6 +61,8 @@ print(res.rho.describe())
 print("NaN (constant) columns:", res.rho.isna().sum())
 print("Worst 100 features:\n", res.nsmallest(100, "rho")[["idx", "feature", "rho"]].to_string(index=False))
 
+#%%
+len(res[res["rho"] < 0.9]) / len(res)
 #%%
 # ---------------- plots ----------------
 p1 = (ggplot(res.dropna(), aes("rho"))

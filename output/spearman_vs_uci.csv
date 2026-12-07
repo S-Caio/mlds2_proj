@@ -5,7 +5,7 @@ idx,feature,rho,family,domain
 4,tBodyAcc-STD-1,0.999993684146889,tBodyAcc,time
 5,tBodyAcc-STD-2,0.9999901096624046,tBodyAcc,time
 6,tBodyAcc-STD-3,0.9999923537225858,tBodyAcc,time
-7,tBodyAcc-Mad-1,0.9762893131396075,tBodyAcc,time
+7,tBodyAcc-Mad-1,0.9762893078956664,tBodyAcc,time
 8,tBodyAcc-Mad-2,0.9767387352859959,tBodyAcc,time
 9,tBodyAcc-Mad-3,0.9792652722797596,tBodyAcc,time
 10,tBodyAcc-Max-1,0.9984436953745607,tBodyAcc,time
@@ -85,7 +85,7 @@ idx,feature,rho,family,domain
 84,tBodyAccJerk-STD-1,0.9999279356575729,tBodyAccJerk,time
 85,tBodyAccJerk-STD-2,0.9999542123571028,tBodyAccJerk,time
 86,tBodyAccJerk-STD-3,0.9999150319401758,tBodyAccJerk,time
-87,tBodyAccJerk-Mad-1,0.9852154212133124,tBodyAccJerk,time
+87,tBodyAccJerk-Mad-1,0.9852154245040974,tBodyAccJerk,time
 88,tBodyAccJerk-Mad-2,0.9842829209210505,tBodyAccJerk,time
 89,tBodyAccJerk-Mad-3,0.9809545106247172,tBodyAccJerk,time
 90,tBodyAccJerk-Max-1,0.9920641123322982,tBodyAccJerk,time
