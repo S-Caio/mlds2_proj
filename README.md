@@ -56,7 +56,7 @@ sbatch run_featurize_perturbed.sh
 # 4. Attack experiments (independent of steps 1-3)
 mkdir -p logs/train_logs logs/attack_logs
 jt=$(sbatch --parsable run_train_classifiers.sh)          # 3 seeds x {cnn, gru, feat} x median k in {1,3,5,9}
-sbatch --dependency=afterok:$jt run_attacks.sh            # 117 array tasks (39 runs x 3 seeds)
+sbatch --dependency=afterok:$jt run_attacks.sh            # 198 array tasks (66 runs x 3 seeds); finished runs are skipped
 python summarize_results.py                               # afterwards: means over seeds + figures
 sbatch --dependency=afterok:$jt run_stream.sh             # stream-level attack, 3 seeds x 3 models
 python bootstrap_results.py                               # 95% CIs + paired contrasts
@@ -113,7 +113,7 @@ mlds2_proj/
 ├── run_perturb_data.sh             SLURM wrapper for perturb_data.py
 ├── run_featurize_perturbed.sh      SLURM array job for featurize_perturbed.py
 ├── run_train_classifiers.sh        SLURM array job for train_classifiers.py (one task per seed)
-├── run_attacks.sh                  SLURM array job for run_attacks.py (39 runs x 3 seeds)
+├── run_attacks.sh                  SLURM array job for run_attacks.py (66 runs x 3 seeds)
 ├── run_stream.sh                   SLURM array job for stream_attack.py (3 seeds x 3 models)
 ├── run_cv.sh                       SLURM array job: subject cross-validation, one task per fold
 │
@@ -302,7 +302,7 @@ authors'), so a query costs milliseconds instead of a re-run of the feature pipe
 | Script | What it does |
 |---|---|
 | `train_classifiers.py` | Trains three classifiers on 18 training subjects (3 more held out for model selection) for median kernels k ∈ {1, 3, 5, 9}; test accuracy for every test-time k -> `results/clean_accuracy_seed<S>.csv` |
-| `run_attacks.py` | 39 runs (13 per architecture) per seed, see below |
+| `run_attacks.py` | 66 runs (22 per architecture) per seed, see below |
 | `summarize_results.py` | `results/summary.csv`, `results/curves.csv`, `results/fig_*.png` (means over seeds) |
 | `bootstrap_results.py` | `results/bootstrap_{metrics,contrasts,by_activity}.csv`: 95 % CIs and paired differences |
 
@@ -326,6 +326,10 @@ Runs in `run_attacks.py --list`:
 | `alpha` | Is heavy-tailed noise worse than Gaussian at the **same amplitude bound**? | one α at a time |
 | `amp`, `burst_len`, `channels` | How does vulnerability scale with A, L, C? | random vs. search |
 | `defense` | Does median filtering help, and does it survive an attacker who knows about it? | k ∈ {1, 3, 5, 7, 9}, test-time only vs. retrained; random-1, transfer from k = 3, adaptive search |
+| `beta` | Does skewed (asymmetric) noise matter? | fixed β ∈ {−1, −0.5, 0.5, 1} vs. β = 0; β as an attacker choice |
+| `mixed` | Is tampering with both sensors at once worse? | C = 2, 3 axes mixing acc + gyro vs. one sensor |
+| `label` | What if the attacker only sees the predicted label? | random-Q, Thompson sampling across windows, surrogate-model transfer (1 query); score search as reference |
+| `targeted` | Can the attacker choose *which* wrong label? | each of the 6 basic activities as target; random / label-only / search |
 
 - **random-1** = one random burst (random corruption). **random-Q** = best of Q random bursts. **search-Q** =
   20 % random exploration + local search on the best burst so far.

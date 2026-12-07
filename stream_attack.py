@@ -98,12 +98,12 @@ def perturb_windows(tm, X, cand, sigma, geo, windows):
         return Xp
     b = geo["rel_b"][r]
     sub = take(cand, b)
-    eta, sens = burst_noise(tm, sub, sigma)                                         # (R, 3, L)
+    eta, chan = burst_noise(tm, sub, sigma)                                         # (R, 3, L)
     t = sub["start"][:, None] + geo["rel_d"][r][:, None] + np.arange(tm.burst_len)  # (R, L) time in window
     valid = (t >= 0) & (t < WINDOW)
     eta = eta * valid[:, None, :]
     rows = local[geo["rel_w"][r]][:, None, None]
-    chans = (sens[:, None] * 3 + np.arange(3))[:, :, None]
+    chans = chan[:, :, None]
     np.add.at(Xp, (np.broadcast_to(rows, eta.shape), np.broadcast_to(chans, eta.shape),
                    np.broadcast_to(np.clip(t, 0, WINDOW - 1)[:, None, :], eta.shape)), eta.astype(np.float32))
     return Xp

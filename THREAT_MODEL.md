@@ -92,6 +92,15 @@ Each variant is attacked by:
 
 Clean accuracy is reported alongside, because median filtering also removes some real signal.
 
+## Extensions (`run_attacks.py` experiments `beta`, `mixed`, `label`, `targeted`)
+
+| Experiment | Change to the threat model or attacker |
+|---|---|
+| `beta` | Skewed noise, S(α, β) with β ≠ 0. Two settings: a fixed β ∈ {−1, −0.5, 0.5, 1}, or β ∈ {−1, …, 1} as one more attacker choice. Skewed noise has a median far from zero, so after clipping part of it acts like a constant **offset** on the axis, not just noise. |
+| `mixed` | The C axes may mix accelerometer and gyroscope (e.g. `acc_X+gyro_Z`): a tampering device that disturbs both sensors at once. Single-sensor subsets stay available, so the attacker is never weaker than in the default setting. |
+| `label` | **Label-only (decision-based) attackers.** Each query returns only the predicted label. <br>• **Random search over Q queries** needs only labels, so `random-Q` is also the label-only random attacker. <br>• `label-ts`: class-conditional Thompson sampling. Across the windows it attacks, the attacker learns which channel set, start position, α, γ and β tend to flip each activity. The windows are attacked in parallel, so the attacker learns online. <br>• `surrogate`: the attacker trains its own model, either the same architecture with another seed or another architecture. It searches with full scores against its own model, then sends **one** burst to the real system. |
+| `targeted` | The attacker wants a **specific** wrong label, one of the 6 basic activities, e.g. "make the phone say WALKING". The margin becomes `max_{j≠t} p_j − p_t`; success means the prediction equals the target. Only windows of other classes that are correctly classified are attacked. |
+
 ## Stream-level variant (`stream_attack.py`)
 
 Here the attack is one coherent modification of the recording:
@@ -114,5 +123,5 @@ The attacker minimises the summed margin of all windows the burst touches. Three
 
 - **Per-window evaluation.** `run_attacks.py` attacks each 2.56 s window independently, while real windows overlap by 50 %. `stream_attack.py` removes this simplification; see the next section.
 - **Choosing the realisation.** In `full` mode the attacker can pick the realisation by querying. A physical attacker could do this only if they can replay a recorded waveform. `placement+dist` is the stricter "configure a noise generator" attacker.
-- **Score access.** The attacker sees the class probabilities. A label-only (decision-based) attacker would be weaker.
+- **Score access.** The main experiments let the attacker see class probabilities. The `label` experiment measures how much of the damage survives with labels only.
 - **Burst timing.** Bursts are placed independently per window. There is no model of when real interference occurs, so its arrival statistics are not realistic.

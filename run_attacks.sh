@@ -2,11 +2,12 @@
 #SBATCH --job-name=har_attack
 #SBATCH --output=logs/attack_logs/attack_%A_%a.out
 #SBATCH --error=logs/attack_logs/attack_%A_%a.err
-#SBATCH --array=0-116
+#SBATCH --array=0-197
 #SBATCH --time=02:00:00
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=8G
-# 39 runs (run_attacks.py --list) x 3 seeds = 117 array tasks; task i -> seed i / 39, run i % 39.
+# 66 runs (run_attacks.py --list) x 3 seeds = 198 array tasks; task i -> seed i / 66, run i % 66.
+# Runs whose summary.csv already exists are skipped, so re-submitting only computes new runs.
 # The seed selects models/seed<S>/ and the attack randomness (random draw + search).
 # Needs the trained models: submit after run_train_classifiers.sh, e.g.
 #   jt=$(sbatch --parsable run_train_classifiers.sh); sbatch --dependency=afterok:$jt run_attacks.sh

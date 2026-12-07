@@ -15,12 +15,18 @@ Control modes (what the attacker may choose; everything else stays at the random
     placement+dist  : both
     full            : both + the noise realisation itself
 
-Experiments (13 per architecture x 3 architectures = 39 runs per seed; one SLURM array task each):
+Experiments (22 per architecture x 3 architectures = 66 runs per seed; one SLURM array task each):
     main       default threat model; random/full + search in every control mode
     alpha      one alpha at a time (Gaussian vs alpha-stable at equal amplitude bound)
     amp / burst_len / channels   one-factor sweeps of A, L, C around the default
     defense    median-filter defense: test-time only (same model) and retrained, attacked by
                random corruption, by bursts transferred from the undefended model, and adaptively
+    beta       skewed noise: fixed beta in {-1, -0.5, 0.5, 1}, and beta in {-1, ..., 1} as an attacker choice
+    mixed      bursts on C = 2 / 3 axes that may mix accelerometer and gyroscope
+    label      label-only attackers: random-Q (needs labels only), class-conditional Thompson sampling
+               across windows (label-ts), and surrogate transfer (search on the attacker's own model,
+               same or other architecture, then one query); search/full as the score-based reference
+    targeted   push every eligible window to one basic activity (6 targets), random / label-ts / search
 
 Outputs per run: results/runs/<run_id>/{summary.csv, curves.csv, bursts.csv.gz}; combine them with
 summarize_results.py.
@@ -67,20 +73,93 @@ def _seed(*parts):
 # ===========================================================================
 # Attack
 # ===========================================================================
-def margins(pipe, X, y):
+def margins(pipe, X, y, target=None):
+    """Untargeted: p_true - max_{j != true} p_j.  Targeted: max_{j != target} p_j - p_target.
+    Either way the attack has succeeded when the margin is < 0."""
     p = pipe.proba(X)
     r = np.arange(len(y))
-    pt = p[r, y].copy()
-    p[r, y] = -np.inf
-    return pt - p.max(1)
+    if target is None:
+        pt = p[r, y].copy()
+        p[r, y] = -np.inf
+        return pt - p.max(1)
+    target = np.broadcast_to(np.asarray(target), (len(y),))
+    pt = p[r, target].copy()
+    p[r, target] = -np.inf
+    return p.max(1) - pt
 
 
-def attack(pipe, X, y, sigma, tm, method, mode, base, rng):
-    """Returns best candidate, its margin, first successful query (inf = never), queries used."""
+def success_of(pred, y, target=None):
+    return pred != y if target is None else pred == target
+
+
+N_START_BINS = 8
+
+
+def attack_label_ts(pipe, X, y, sigma, tm, mode, base, rng, target=None):
+    """Label-only (decision-based) attacker: sees only the predicted label of each query.
+
+    A single success / failure bit carries no gradient within a window, so per window this is random
+    search -- but the attacker attacks many windows and can learn ACROSS them which burst settings tend
+    to work. Class-conditional Thompson sampling: for each clean label (and each controllable factor:
+    channel set, start bin, alpha, gamma, beta) a Beta(1 + successes, 1 + failures) posterior per value;
+    every query samples each factor from its posterior, and all queries of a step update the posteriors.
+    Windows are attacked in parallel, so the attacker learns online from the windows attacked so far.
+    The noise realisation is redrawn every query in mode 'full' and kept at the random draw otherwise."""
+    keys = keys_for(mode)
+    n, Q = len(X), tm.queries
+    span = tm.window - tm.burst_len + 1
+    sizes = {"chset": len(tm.channel_options()), "start": min(N_START_BINS, span), "a_idx": len(tm.alphas),
+             "g_idx": len(tm.gammas), "b_idx": len(tm.betas)}
+    factors = [k for k in ("chset", "start", "a_idx", "g_idx", "b_idx") if k in keys and sizes[k] > 1]
+    S = {k: np.zeros((12, sizes[k])) for k in factors}
+    F = {k: np.zeros((12, sizes[k])) for k in factors}
+    to_bin = lambda st: np.minimum(st * sizes["start"] // span, sizes["start"] - 1)
+
+    def update(cand, rows, ok):
+        for k in factors:
+            v = to_bin(cand["start"]) if k == "start" else cand[k]
+            np.add.at(S[k], (y[rows], v), ok)
+            np.add.at(F[k], (y[rows], v), ~ok)
+
+    best = {k: v.copy() for k, v in base.items()}
+    ok = success_of(pipe.predict(apply_bursts(tm, X, best, sigma)), y, target)
+    update(best, np.arange(n), ok)
+    first = np.where(ok, 1.0, np.inf)
+    used = np.ones(n, int)
+    for q in range(2, Q + 1):
+        act = np.flatnonzero(np.isinf(first))
+        if not len(act):
+            break
+        prop = take(base, act)
+        prop = {k: v.copy() for k, v in prop.items()}
+        for k in factors:
+            theta = rng.beta(1 + S[k][y[act]], 1 + F[k][y[act]])           # (n_act, n_values)
+            v = theta.argmax(1)
+            if k == "start":
+                lo = v * span // sizes["start"]; hi = (v + 1) * span // sizes["start"]
+                prop["start"] = lo + (rng.random(len(act)) * (hi - lo)).astype(int)
+            else:
+                prop[k] = v
+        if "V" in keys:
+            prop = resample(tm, prop, ("V", "W"), rng)
+        okq = success_of(pipe.predict(apply_bursts(tm, X[act], prop, sigma)), y[act], target)
+        update(prop, act, okq)
+        used[act] = q
+        put(best, act[okq], take(prop, okq))
+        first[act[okq]] = q
+    return best, np.where(np.isinf(first), np.nan, -1.0), first, used
+
+
+def attack(pipe, X, y, sigma, tm, method, mode, base, rng, target=None):
+    """Returns best candidate, its margin, first successful query (inf = never), queries used.
+    target: None (untargeted) or the class every window should be pushed to (int or (N,) array)."""
+    if method == "label-ts":
+        return attack_label_ts(pipe, X, y, sigma, tm, mode, base, rng, target)
     keys = keys_for(mode)
     n, Q = len(X), tm.queries
     best = {k: v.copy() for k, v in base.items()}
-    m = margins(pipe, apply_bursts(tm, X, best, sigma), y)
+    tq = lambda rows: None if target is None else np.broadcast_to(np.asarray(target), (n,))[rows]
+    m = margins(pipe, apply_bursts(tm, X, best, sigma), y, tq(slice(None)))
     first = np.where(m < 0, 1.0, np.inf)
     used = np.ones(n, int)
     n_explore = max(1, int(round(0.2 * Q)))
@@ -90,7 +169,7 @@ def attack(pipe, X, y, sigma, tm, method, mode, base, rng):
             break
         cur = take(best, act)
         prop = resample(tm, cur, keys, rng) if (method == "random" or q <= n_explore) else mutate(tm, cur, keys, rng)
-        mq = margins(pipe, apply_bursts(tm, X[act], prop, sigma), y[act])
+        mq = margins(pipe, apply_bursts(tm, X[act], prop, sigma), y[act], tq(act))
         used[act] = q
         better = mq < m[act]
         put(best, act[better], take(prop, better))
@@ -107,11 +186,14 @@ def evaluate(pipe, X, y, sigma, tm, cand):
 # Bookkeeping
 # ===========================================================================
 def record(rows, curves, bursts, meta, pipe, tm, X, y, info, clean_pred, adv_pred, cand,
-           first=None, used=None, margin=None):
-    cc = clean_pred == y
-    succ = cc & (adv_pred != y)
+           first=None, used=None, margin=None, target=None):
+    """Untargeted: attacked = clean-correct, success = label flipped.
+    Targeted (target = class index): attacked = clean-correct and true class != target,
+    success = prediction == target."""
+    cc = clean_pred == y if target is None else (clean_pred == y) & (y != target)
+    succ = cc & success_of(adv_pred, y, target)
     row = dict(meta, pipeline=pipe.name, train_k=pipe.train_median_k, test_k=pipe.median_k, **tm.as_dict(),
-               n_eval=len(y), clean_acc=float(cc.mean()), adv_acc=float((adv_pred == y).mean()),
+               n_eval=len(y), clean_acc=float((clean_pred == y).mean()), adv_acc=float((adv_pred == y).mean()),
                asr=float(succ.sum() / max(cc.sum(), 1)),
                mean_queries_success=float(used[succ[cc]].mean()) if used is not None and succ.any() else np.nan)
     rows.append(row)
@@ -134,28 +216,48 @@ def record(rows, curves, bursts, meta, pipe, tm, X, y, info, clean_pred, adv_pre
         df[k] = v
     df["pipeline"] = pipe.name
     bursts.append(df)
-    print(f"    {pipe.name:28s} {meta['method']:9s} {meta['mode']:15s} clean {row['clean_acc']:.3f}  "
+    print(f"    {pipe.name:28s} {meta['method']:10s} {meta['mode']:15s} {meta.get('target', ''):12s} "
+          f"clean {row['clean_acc']:.3f}  "
           f"adv {row['adv_acc']:.3f}  ASR {row['asr']:.3f}", flush=True)
     return row
 
 
-def run_attacks_on(pipe, X, y, sigma, tm, base, attacks, seed, rows, curves, bursts, info, meta):
-    """Attack every clean-correct window with each (method, mode); returns {(method, mode): full candidate}."""
+def run_attacks_on(pipe, X, y, sigma, tm, base, attacks, seed, rows, curves, bursts, info, meta, target=None):
+    """Attack every clean-correct window (targeted: whose class != target) with each (method, mode);
+    returns {(method, mode): full candidate}."""
     clean_pred = pipe.predict(X)
-    cc = np.flatnonzero(clean_pred == y)
+    eligible = (clean_pred == y) if target is None else (clean_pred == y) & (y != target)
+    cc = np.flatnonzero(eligible)
     out = {}
     for method, mode in attacks:
         t0 = time.time()
-        rng = np.random.default_rng(_seed(seed, method, mode, pipe.name, tm.tag()))
-        best, m, first, used = attack(pipe, X[cc], y[cc], sigma, tm, method, mode, take(base, cc), rng)
+        extra = () if target is None else (target,)
+        rng = np.random.default_rng(_seed(seed, method, mode, pipe.name, tm.tag(), *extra))
+        best, m, first, used = attack(pipe, X[cc], y[cc], sigma, tm, method, mode, take(base, cc), rng, target)
         cand = {k: v.copy() for k, v in base.items()}
         put(cand, cc, best)
         adv_pred = clean_pred.copy()
         adv_pred[cc] = evaluate(pipe, X[cc], y[cc], sigma, tm, best)
         record(rows, curves, bursts, dict(meta, method=method, mode=mode, seconds=round(time.time() - t0, 1)),
-               pipe, tm, X, y, info, clean_pred, adv_pred, cand, first, used, m)
+               pipe, tm, X, y, info, clean_pred, adv_pred, cand, first, used, m, target)
         out[(method, mode)] = cand
     return out
+
+
+def surrogate_transfer(target_pipe, surrogate, X, y, sigma, tm, base, seed, rows, curves, bursts, info, meta, label):
+    """Black-box transfer: the attacker trains its own model (surrogate), searches with full score access
+    on IT (search/full, Q queries, free), and sends the result to the real system once (1 label query)."""
+    t0 = time.time()
+    clean_pred = target_pipe.predict(X)
+    cc = np.flatnonzero(clean_pred == y)
+    rng = np.random.default_rng(_seed(seed, "surrogate", label, target_pipe.name, tm.tag()))
+    best, *_ = attack(surrogate, X[cc], y[cc], sigma, tm, "search", "full", take(base, cc), rng)
+    cand = {k: v.copy() for k, v in base.items()}
+    put(cand, cc, best)
+    adv_pred = clean_pred.copy()
+    adv_pred[cc] = evaluate(target_pipe, X[cc], y[cc], sigma, tm, best)
+    record(rows, curves, bursts, dict(meta, method="surrogate", mode=label, seconds=round(time.time() - t0, 1)),
+           target_pipe, tm, X, y, info, clean_pred, adv_pred, cand)
 
 
 # ===========================================================================
@@ -179,7 +281,29 @@ def experiment_list():
             runs.append(dict(exp="channels", arch=arch, tm=dict(max_channels=C),
                              attacks=[("random", "full"), ("search", "full")]))
         runs.append(dict(exp="defense", arch=arch, tm={}, attacks=[("random", "full"), ("search", "full")]))
+    for arch in ("cnn", "gru", "feat"):
+        # skewed noise: fixed beta (beta = 0 is the main run), and beta as an attacker choice
+        for b in (-1.0, -0.5, 0.5, 1.0):
+            runs.append(dict(exp="beta", arch=arch, tm=dict(betas=(b,)), attacks=[("random", "full"), ("search", "full")]))
+        runs.append(dict(exp="beta", arch=arch, tm=dict(betas=(-1.0, -0.5, 0.0, 0.5, 1.0)),
+                         attacks=[("random", "full"), ("search", "dist"), ("search", "full")]))
+        # bursts that mix accelerometer and gyroscope axes (same total number of axes C)
+        for C in (2, 3):
+            runs.append(dict(exp="mixed", arch=arch, tm=dict(max_channels=C, mix_sensors=True),
+                             attacks=[("random", "full"), ("search", "full")]))
+        # label-only attackers (random-Q needs labels only: it is also the label-only random search)
+        runs.append(dict(exp="label", arch=arch, tm={},
+                         attacks=[("random", "full"), ("label-ts", "placement+dist"), ("label-ts", "full"),
+                                  ("search", "full")]))
+        # targeted: push every window to one chosen basic activity
+        runs.append(dict(exp="targeted", arch=arch, tm={},
+                         attacks=[("random", "full"), ("label-ts", "full"), ("search", "placement+dist"),
+                                  ("search", "full")]))
     return runs
+
+
+TARGETS = ["WALKING", "WALKING_UPSTAIRS", "WALKING_DOWNSTAIRS", "SITTING", "STANDING", "LAYING"]
+OTHER_ARCH = {"cnn": "gru", "gru": "cnn", "feat": "cnn"}
 
 
 def run_one(spec, d, X, y, info, args):
@@ -200,7 +324,26 @@ def run_one(spec, d, X, y, info, args):
     meta = dict(exp=spec["exp"], arch=spec["arch"], seed=args.seed, fold=args.fold, run_id=run_id)
     load = lambda k: Pipeline.load(os.path.join(args.models_dir, f"{spec['arch']}_k{k}.pt"))
 
-    if spec["exp"] != "defense":
+    if spec["exp"] == "targeted":
+        for name in TARGETS:
+            t = ACTIVITY_NAMES.index(name)
+            run_attacks_on(load(BASELINE_K), X, y, sigma, tm, base, spec["attacks"], args.seed,
+                           rows, curves, bursts, info, dict(meta, target=name), target=t)
+    elif spec["exp"] == "label":
+        p0 = load(BASELINE_K)
+        run_attacks_on(p0, X, y, sigma, tm, base, spec["attacks"], args.seed, rows, curves, bursts, info, meta)
+        seeds_root = os.path.dirname(os.path.normpath(args.models_dir))
+        for label, path in [
+                ("same-arch (other seed)", os.path.join(seeds_root, f"seed{(args.seed + 1) % 3}",
+                                                        f"{spec['arch']}_k{BASELINE_K}.pt")),
+                (f"other-arch ({OTHER_ARCH[spec['arch']]})",
+                 os.path.join(args.models_dir, f"{OTHER_ARCH[spec['arch']]}_k{BASELINE_K}.pt"))]:
+            if args.fold < 0 and os.path.exists(path):
+                surrogate_transfer(p0, Pipeline.load(path), X, y, sigma, tm, base, args.seed,
+                                   rows, curves, bursts, info, meta, label)
+            else:
+                print(f"    (no surrogate {path}: skipped)", flush=True)
+    elif spec["exp"] != "defense":
         run_attacks_on(load(BASELINE_K), X, y, sigma, tm, base, spec["attacks"], args.seed,
                        rows, curves, bursts, info, meta)
     else:

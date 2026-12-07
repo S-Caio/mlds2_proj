@@ -34,9 +34,10 @@ import pandas as pd
 GROUPS = {"dynamic": ["WALKING", "WALKING_UPSTAIRS", "WALKING_DOWNSTAIRS"],
           "static": ["SITTING", "STANDING", "LAYING"],
           "transition": ["STAND_TO_SIT", "SIT_TO_STAND", "SIT_TO_LIE", "LIE_TO_SIT", "STAND_TO_LIE", "LIE_TO_STAND"]}
-FACTOR = {"alpha": r"_a([\d.\-]+)_g", "amp": r"_A([\d.]+)_", "burst_len": r"^L(\d+)_", "channels": r"_C(\d+)_"}
+FACTOR = {"alpha": r"_a([\d.\-]+)_g", "amp": r"_A([\d.]+)_", "burst_len": r"^L(\d+)_", "channels": r"_C(\d+)_",
+          "beta": r"_b([m\d.,]+)", "mixed": r"_C(\d+)_"}
 COLS = ["user", "activity", "attacked", "success", "queries", "channels", "run_id", "exp", "arch", "seed",
-        "method", "mode", "pipeline", "defense"]
+        "method", "mode", "pipeline", "defense", "target"]
 
 
 def load(runs):
@@ -46,11 +47,13 @@ def load(runs):
     dfs = []
     for f in files:
         d = pd.read_csv(f, usecols=lambda c: c in COLS)
-        if "defense" not in d:
-            d["defense"] = ""
+        for c in ("defense", "target"):
+            if c not in d:
+                d[c] = ""
         dfs.append(d)
     d = pd.concat(dfs, ignore_index=True)
     d["defense"] = d["defense"].fillna("")
+    d["target"] = d["target"].fillna("")
     d["tag"] = d.run_id.str.split("__").str[2]
     d["value"] = [re.search(FACTOR[e], t)[1] if e in FACTOR else "" for e, t in zip(d.exp, d.tag)]
     # derived condition: random corruption = the shared first query, read off random/full
@@ -64,7 +67,7 @@ def load(runs):
     return pd.concat([d, r1], ignore_index=True)
 
 
-KEY = ["exp", "arch", "value", "defense", "pipeline", "method", "mode"]
+KEY = ["exp", "arch", "value", "defense", "pipeline", "method", "mode", "target"]
 
 
 def cell_counts(d, users):
@@ -150,6 +153,19 @@ def main():
         if len(sub):
             print(f"\n=== {exp}: ASR ===")
             print(fmt(sub.sort_values(["arch", "value", "method"])).to_string(index=False))
+    for exp, title in [("label", "label-only attackers (score-based search-Q for reference)"),
+                       ("mixed", "bursts mixing accelerometer and gyroscope (value = C axes)")]:
+        sub = asr[asr.exp == exp]
+        if len(sub):
+            print(f"\n=== {exp}: {title} ===")
+            print(fmt(sub[["arch", "value", "method", "mode", "mean", "lo", "hi", "seed_sd"]]
+                      .sort_values(["arch", "value", "method", "mode"])).to_string(index=False))
+    tg = asr[asr.exp == "targeted"]
+    if len(tg):
+        print("\n=== targeted: success = prediction becomes the target (windows of other classes) ===")
+        tg = tg.assign(cell=[f"{m:.3f} [{l:.2f},{h:.2f}]" for m, l, h in zip(tg["mean"], tg.lo, tg.hi)],
+                       col=tg.method + "/" + tg["mode"])
+        print(tg.pivot_table(index=["arch", "target"], columns="col", values="cell", aggfunc="first").to_string())
     dfn = met[(met.exp == "defense") & (met.metric.isin(["clean_acc", "adv_acc"]))]
     if len(dfn):
         print("\n=== defense: accuracy (clean, and under each attack) ===")
@@ -164,8 +180,8 @@ def main():
     con = []
     archs = sorted(d.arch.unique())
     for arch in archs:
-        k = lambda method, mode, exp="main", value="", defense="", pipe=None: next(
-            (c for c in cells if c[:4] == (exp, arch, value, defense) and c[5:] == (method, mode)
+        k = lambda method, mode, exp="main", value="", defense="", pipe=None, target="": next(
+            (c for c in cells if c[:4] == (exp, arch, value, defense) and c[5:] == (method, mode, target)
              and (pipe is None or c[4] == pipe)), None)
         for a, b, lab in [(("search-Q", "full"), ("random-1", "-"), "search(full) - random-1"),
                           (("search-Q", "placement+dist"), ("random-1", "-"), "search(placement+dist) - random-1"),
@@ -183,6 +199,29 @@ def main():
         for method, mode in [("search-Q", "full"), ("random-1", "-")]:
             con.append(contrast(cells, W, k(method, mode, "alpha", "1.2"), k(method, mode, "alpha", "2"), "asr",
                                 f"{method}: alpha 1.2 - alpha 2 (Gaussian)"))
+        # skewed noise vs symmetric (main run, beta = 0); beta as an attacker choice vs fixed beta = 0
+        for v in sorted(d[(d.exp == "beta") & (d.arch == arch)].value.unique()):
+            for method, mode in [("random-1", "-"), ("search-Q", "full")]:
+                con.append(contrast(cells, W, k(method, mode, "beta", v), k(method, mode), "asr",
+                                    f"{method}: beta {v.replace('m', '-')} - beta 0"))
+        # mixing acc + gyro vs one sensor, same number of axes
+        for C, ref in [("2", ("main", "")), ("3", ("channels", "3"))]:
+            for method, mode in [("random-1", "-"), ("search-Q", "full")]:
+                con.append(contrast(cells, W, k(method, mode, "mixed", C), k(method, mode, *ref), "asr",
+                                    f"{method}: mixed acc+gyro C{C} - one sensor C{C}"))
+        # label-only attackers
+        for a, b, lab in [(("label-ts", "full"), ("random-Q", "full"), "label: Thompson (full) - random-Q"),
+                          (("label-ts", "placement+dist"), ("random-Q", "full"), "label: Thompson (placement+dist) - random-Q"),
+                          (("search-Q", "full"), ("label-ts", "full"), "label: score search - Thompson (full)"),
+                          (("random-Q", "full"), ("random-1", "-"), "label: random-Q - random-1")]:
+            con.append(contrast(cells, W, k(*a, exp="label"), k(*b, exp="label"), "asr", lab))
+        for sname in d[(d.exp == "label") & (d.method == "surrogate") & (d.arch == arch)]["mode"].unique():
+            con.append(contrast(cells, W, k("surrogate", sname, "label"), k("random-1", "-", "label"), "asr",
+                                f"label: surrogate {sname} (1 query) - random-1"))
+        # targeted: attacker-selected vs random, per target
+        for t in sorted(d[(d.exp == "targeted") & (d.arch == arch)].target.unique()):
+            con.append(contrast(cells, W, k("search-Q", "full", "targeted", target=t),
+                                k("random-Q", "full", "targeted", target=t), "asr", f"targeted {t}: search - random-Q"))
         base = {m: k(m, mo, "defense", "", "baseline (k3)") for m, mo in
                 [("random-1", "-"), ("transfer", "full"), ("search-Q", "full")]}
         for dname in d[(d.exp == "defense")].defense.unique():
@@ -203,7 +242,7 @@ def main():
     m["group"] = m.activity.map({a: g for g, acts in GROUPS.items() for a in acts})
     rows = []
     for (arch, method, grp), sub in m.groupby(["arch", "method", "group"]):
-        c = cell_counts(sub.assign(exp="x", value="", defense="", pipeline="", mode=""), users)
+        c = cell_counts(sub.assign(exp="x", value="", defense="", pipeline="", mode="", target=""), users)
         (cell,) = c.values()
         pts, reps = replicate(cell, W, "asr")
         rows.append(row(pts, reps, arch=arch, method=method, group=grp, n_windows=int(len(sub) / len(cell))))
@@ -214,6 +253,12 @@ def main():
     succ = d[(d.exp == "main") & (d.method == "search-Q") & (d["mode"] == "full") & d.success]
     print("\n=== sensor chosen by successful search(full) bursts ===")
     print(pd.crosstab(succ.arch, succ.channels.str.split("_").str[0], normalize="index").round(3).to_string())
+    succ = d[(d.exp == "mixed") & (d.method == "search-Q") & d.success]
+    if len(succ):
+        kind = np.where(succ.channels.str.contains(r"\+"), "acc+gyro",
+                        np.where(succ.channels.str.startswith("acc"), "acc only", "gyro only"))
+        print("\n=== channels chosen by successful search(full) bursts when mixing is allowed ===")
+        print(pd.crosstab([succ.arch, succ.value.rename("C")], kind, normalize="index").round(3).to_string())
     print(f"\n-> {args.out}/bootstrap_metrics.csv, bootstrap_contrasts.csv, bootstrap_by_activity.csv")
 
 
