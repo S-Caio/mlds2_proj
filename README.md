@@ -58,7 +58,13 @@ mkdir -p logs/train_logs logs/attack_logs
 jt=$(sbatch --parsable run_train_classifiers.sh)          # 3 seeds x {cnn, gru, feat} x median k in {1,3,5,9}
 sbatch --dependency=afterok:$jt run_attacks.sh            # 117 array tasks (39 runs x 3 seeds)
 python summarize_results.py                               # afterwards: means over seeds + figures
+sbatch --dependency=afterok:$jt run_stream.sh             # stream-level attack, 3 seeds x 3 models
 python bootstrap_results.py                               # 95% CIs + paired contrasts
+
+# 5. Subject cross-validation (5 folds x 6 test subjects; trains its own models)
+mkdir -p logs/cv_logs
+sbatch run_cv.sh
+python bootstrap_results.py --runs results/runs_cv --out results/cv
 ```
 
 > No access to the `ml_ds_proj` env (it lives in one person's home)? The `run_*.sh` scripts fall back to the
@@ -100,6 +106,7 @@ mlds2_proj/
 ├── run_attacks.py                  Random vs. attacker-selected bursts, defense -> results/runs/
 ├── summarize_results.py            Tables + figures from results/runs/ (means over seeds)
 ├── bootstrap_results.py            Subject-level bootstrap CIs + paired contrasts over seeds
+├── stream_attack.py                Attack as one coherent modification of the recording (overlapping windows)
 ├── env_setup.sh                    Environment activation shared by all run_*.sh scripts
 │
 ├── run_process_data.sh             SLURM wrapper for process_data_fixed.py
@@ -107,6 +114,8 @@ mlds2_proj/
 ├── run_featurize_perturbed.sh      SLURM array job for featurize_perturbed.py
 ├── run_train_classifiers.sh        SLURM array job for train_classifiers.py (one task per seed)
 ├── run_attacks.sh                  SLURM array job for run_attacks.py (39 runs x 3 seeds)
+├── run_stream.sh                   SLURM array job for stream_attack.py (3 seeds x 3 models)
+├── run_cv.sh                       SLURM array job: subject cross-validation, one task per fold
 │
 ├── check_pipeline.py               Compares our features with the authors' (Spearman correlations, plots)
 ├── pipeline_diagnostics.py         Deeper tests that were used to tune the feature pipeline
@@ -325,6 +334,18 @@ Runs in `run_attacks.py --list`:
   `adv_acc` is accuracy over all evaluated test windows.
 - `results/runs/<run>/bursts.csv.gz` stores every final burst: channels, α, γ, and its position in the raw
   recording (`start_in_recording`, `end_in_recording`, 0-based, end exclusive), plus whether it flipped the label.
+
+**Stream-level attack** (`stream_attack.py`, see THREAT_MODEL.md): the per-window experiments treat windows
+as independent, but consecutive windows overlap by 50 %. Here one burst per 2.56 s block is written into the
+continuous recording and *every* window is scored, including those straddling two blocks. It compares
+random-1 / random-Q / stream-aware search with "window-transfer" (per-window bursts written into the stream).
+`schedule.csv.gz` is a complete burst timetable per recording.
+
+**Subject cross-validation** (`run_cv.sh`): the official split tests on only 9 subjects. `--fold 0..4` in
+`train_classifiers.py`, `run_attacks.py` and `stream_attack.py` rotates a fixed partition of all 30 subjects
+into 5 test groups of 6 (σ and the standardisation come from that fold's training subjects). Each fold trains
+its own models and runs `main`, `defense` and the stream attack; `bootstrap_results.py --runs results/runs_cv`
+then bootstraps over all 30 subjects.
 
 Quick local test (seconds; use tiny settings on the login node only):
 

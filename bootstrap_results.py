@@ -78,7 +78,7 @@ def cell_counts(d, users):
     return cells
 
 
-METRICS = {"clean_acc": lambda n, a, s: a / n, "adv_acc": lambda n, a, s: (a - s) / n,
+METRICS = {"clean_acc": lambda n, a, s: a / np.maximum(n, 1), "adv_acc": lambda n, a, s: (a - s) / np.maximum(n, 1),
            "asr": lambda n, a, s: s / np.maximum(a, 1)}
 
 
@@ -140,6 +140,11 @@ def main():
     print("\n=== main: attack success rate (mean over seeds, 95% subject-bootstrap CI, seed sd) ===")
     print(fmt(asr[asr.exp == "main"][["arch", "method", "mode", "mean", "lo", "hi", "seed_sd"]]
               .sort_values(["arch", "method", "mode"])).to_string(index=False))
+    st = asr[asr.exp == "stream"]
+    if len(st):
+        print("\n=== stream: bursts written into the continuous recording, all windows scored (ASR) ===")
+        print(fmt(st[["arch", "method", "mode", "mean", "lo", "hi", "seed_sd"]].sort_values(["arch", "method", "mode"]))
+              .to_string(index=False))
     for exp in FACTOR:
         sub = asr[(asr.exp == exp)][["arch", "value", "method", "mean", "lo", "hi"]]
         if len(sub):
@@ -170,6 +175,11 @@ def main():
                           (("search-Q", "placement+dist"), ("search-Q", "placement"), "placement+dist - placement only"),
                           (("search-Q", "full"), ("search-Q", "placement+dist"), "full - placement+dist (noise choice)")]:
             con.append(contrast(cells, W, k(*a), k(*b), "asr", lab))
+        for a, b, lab in [(("search-Q", "full"), ("random-1", "-"), "stream: search(full) - random-1"),
+                          (("search-Q", "placement+dist"), ("random-1", "-"), "stream: search(placement+dist) - random-1"),
+                          (("search-Q", "full"), ("random-Q", "full"), "stream: search(full) - random-Q"),
+                          (("search-Q", "full"), ("window-transfer", "full"), "stream: stream-aware - per-window search")]:
+            con.append(contrast(cells, W, k(*a, exp="stream"), k(*b, exp="stream"), "asr", lab))
         for method, mode in [("search-Q", "full"), ("random-1", "-")]:
             con.append(contrast(cells, W, k(method, mode, "alpha", "1.2"), k(method, mode, "alpha", "2"), "asr",
                                 f"{method}: alpha 1.2 - alpha 2 (Gaussian)"))

@@ -41,7 +41,7 @@ import pandas as pd
 import torch
 
 from models import Pipeline
-from raw_windows import ACTIVITY_NAMES, load_dataset, split
+from raw_windows import ACTIVITY_NAMES, fold_split, load_dataset, sigma_for, split
 from threat_model import (CONTROL_GROUPS, ThreatModel, apply_bursts, describe, mutate, put,
                           random_candidates, resample, take)
 
@@ -120,10 +120,11 @@ def record(rows, curves, bursts, meta, pipe, tm, X, y, info, clean_pred, adv_pre
         asr_q = (first[None, :] <= qs[:, None]).mean(1)
         curves.append(pd.DataFrame(dict(meta, pipeline=pipe.name, q=qs, asr=asr_q)))
     desc = describe(tm, cand)
-    df = pd.DataFrame(dict(user=info["user"], exp=info["exp"], window_start=info["start"],
+    df = pd.DataFrame(dict(user=info["user"], rec_exp=info["exp"], window_start=info["start"],
                            activity=np.array(ACTIVITY_NAMES)[y], clean_pred=np.array(ACTIVITY_NAMES)[clean_pred],
                            adv_pred=np.array(ACTIVITY_NAMES)[adv_pred], attacked=cc, success=succ, **desc))
     df["start_in_recording"] = df.window_start + df.burst_start     # 0-based sample index in RawData file
+                                                                    # acc/gyro_exp<rec_exp>_user<user>.txt
     df["end_in_recording"] = df.start_in_recording + tm.burst_len   # exclusive
     if used is not None:
         q_full = np.zeros(len(y), int); q_full[cc] = used
@@ -185,17 +186,18 @@ def run_one(spec, d, X, y, info, args):
     tm = replace(ThreatModel(), **spec["tm"])
     if args.queries:
         tm = replace(tm, queries=args.queries)
-    run_id = f"{spec['exp']}__{spec['arch']}__{tm.tag()}__s{args.seed}"
+    run_id = f"{spec['exp']}__{spec['arch']}__{tm.tag()}__s{args.seed}" + (f"__f{args.fold}" if args.fold >= 0 else "")
     out_dir = os.path.join(args.out_dir, run_id)
     if os.path.exists(os.path.join(out_dir, "summary.csv")) and not args.overwrite:
         print(f"skip {run_id} (done)", flush=True)
         return
     print(f"== {run_id}", flush=True)
-    sigma = d["sigma"]
+    sigma = args.sigma
     # the random-corruption draw: identical for every method / pipeline of this run (paired comparisons)
-    base = random_candidates(tm, len(y), np.random.default_rng(_seed(args.seed, "base", tm.tag())))
+    base_seed = _seed(args.seed, "base", tm.tag()) if args.fold < 0 else _seed(args.seed, "base", tm.tag(), args.fold)
+    base = random_candidates(tm, len(y), np.random.default_rng(base_seed))
     rows, curves, bursts = [], [], []
-    meta = dict(exp=spec["exp"], arch=spec["arch"], seed=args.seed, run_id=run_id)
+    meta = dict(exp=spec["exp"], arch=spec["arch"], seed=args.seed, fold=args.fold, run_id=run_id)
     load = lambda k: Pipeline.load(os.path.join(args.models_dir, f"{spec['arch']}_k{k}.pt"))
 
     if spec["exp"] != "defense":
@@ -224,7 +226,8 @@ def run_one(spec, d, X, y, info, args):
     if curves:
         pd.concat(curves).to_csv(os.path.join(out_dir, "curves.csv"), index=False)
     with open(os.path.join(out_dir, "spec.json"), "w") as f:
-        json.dump(dict(spec, threat_model=tm.as_dict(), seed=args.seed, n_eval=len(y)), f, indent=2, default=str)
+        json.dump(dict(spec, threat_model=tm.as_dict(), seed=args.seed, fold=args.fold,
+                       test_users=args.test_users, sigma=args.sigma.tolist(), n_eval=len(y)), f, indent=2, default=str)
     pd.DataFrame(rows).to_csv(os.path.join(out_dir, "summary.csv"), index=False)   # written last = done marker
 
 
@@ -233,9 +236,11 @@ def main():
     ap.add_argument("--models-dir", default="models")
     ap.add_argument("--out-dir", default="results/runs")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--fold", type=int, default=-1, help="-1 = official split, 0..4 = subject CV fold "
+                    "(models must come from train_classifiers.py --fold with the same value)")
     ap.add_argument("--n-eval", type=int, default=None, help="random subset of test windows (default: all)")
     ap.add_argument("--queries", type=int, default=None, help="override Q for every run (quick tests)")
-    ap.add_argument("--only", default=None, help="run only this experiment (main, alpha, amp, ...)")
+    ap.add_argument("--only", default=None, help="comma-separated experiments to run (main,alpha,amp,...)")
     ap.add_argument("--arch", default=None)
     ap.add_argument("--task-id", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)))
     ap.add_argument("--n-tasks", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_COUNT", 1)))
@@ -245,7 +250,7 @@ def main():
     torch.set_num_threads(int(os.environ.get("SLURM_CPUS_PER_TASK", torch.get_num_threads())))
 
     runs = [r for r in experiment_list()
-            if (args.only is None or r["exp"] == args.only) and (args.arch is None or r["arch"] == args.arch)]
+            if (args.only is None or r["exp"] in args.only.split(",")) and (args.arch is None or r["arch"] == args.arch)]
     if args.list:
         for i, r in enumerate(runs):
             print(i, r["exp"], r["arch"], r["tm"], r["attacks"])
@@ -253,7 +258,11 @@ def main():
     runs = runs[args.task_id::args.n_tasks]
 
     d = load_dataset()
-    te = np.flatnonzero(split(d, d["test_users"]))
+    fit_users, val_users, test_users = fold_split(d, args.fold)
+    args.test_users = test_users
+    # attacker's noise reference: training subjects of this split (official split: identical to d["sigma"])
+    args.sigma = d["sigma"] if args.fold < 0 else sigma_for(d, fit_users + val_users)
+    te = np.flatnonzero(split(d, test_users))
     if args.n_eval and args.n_eval < len(te):
         te = np.sort(np.random.default_rng(_seed(args.seed, "eval")).choice(te, args.n_eval, replace=False))
     X, y = d["X"][te], d["y"][te]

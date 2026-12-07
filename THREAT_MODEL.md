@@ -92,9 +92,27 @@ Each variant is attacked by:
 
 Clean accuracy is reported alongside, because median filtering also removes some real signal.
 
+## Stream-level variant (`stream_attack.py`)
+
+Here the attack is one coherent modification of the recording:
+
+- The test recordings are cut into consecutive 128-sample **blocks**, aligned with every other window.
+- The attacker writes **one burst per block**, so the budget is one burst per 2.56 s of signal. All other limits are as above.
+- **Every** window is classified:
+  - *home* windows coincide with a block and contain exactly its burst;
+  - *straddling* windows cover the second half of one block and the first half of the next, so they may contain parts of two bursts.
+- Q queries per block. One query classifies the windows that overlap the block.
+
+The attacker minimises the summed margin of all windows the burst touches. Three variants are compared:
+
+- **random-1, random-Q and search-Q**, run in the stream;
+- **window-transfer:** bursts found by the per-window attack on home windows, written into the stream as they are.
+
+`schedule.csv.gz` lists every burst actually written into each recording (sample positions in the raw files).
+
 ## Simplifications and known limitations
 
-- **Per-window evaluation.** Each 2.56 s window is attacked independently, while real windows overlap by 50 %. A burst written into the stream would also partly hit the neighbouring windows. The stream-level pipeline (`perturb_data.py` → `featurize_perturbed.py`) injects bursts into whole recordings and can be used to check this.
+- **Per-window evaluation.** `run_attacks.py` attacks each 2.56 s window independently, while real windows overlap by 50 %. `stream_attack.py` removes this simplification; see the next section.
 - **Choosing the realisation.** In `full` mode the attacker can pick the realisation by querying. A physical attacker could do this only if they can replay a recorded waveform. `placement+dist` is the stricter "configure a noise generator" attacker.
 - **Score access.** The attacker sees the class probabilities. A label-only (decision-based) attacker would be weaker.
 - **Burst timing.** Bursts are placed independently per window. There is no model of when real interference occurs, so its arrival statistics are not realistic.
