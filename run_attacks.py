@@ -120,10 +120,11 @@ def record(rows, curves, bursts, meta, pipe, tm, X, y, info, clean_pred, adv_pre
         asr_q = (first[None, :] <= qs[:, None]).mean(1)
         curves.append(pd.DataFrame(dict(meta, pipeline=pipe.name, q=qs, asr=asr_q)))
     desc = describe(tm, cand)
-    df = pd.DataFrame(dict(user=info["user"], exp=info["exp"], window_start=info["start"],
+    df = pd.DataFrame(dict(user=info["user"], rec_exp=info["exp"], window_start=info["start"],
                            activity=np.array(ACTIVITY_NAMES)[y], clean_pred=np.array(ACTIVITY_NAMES)[clean_pred],
                            adv_pred=np.array(ACTIVITY_NAMES)[adv_pred], attacked=cc, success=succ, **desc))
     df["start_in_recording"] = df.window_start + df.burst_start     # 0-based sample index in RawData file
+                                                                    # acc/gyro_exp<rec_exp>_user<user>.txt
     df["end_in_recording"] = df.start_in_recording + tm.burst_len   # exclusive
     if used is not None:
         q_full = np.zeros(len(y), int); q_full[cc] = used
