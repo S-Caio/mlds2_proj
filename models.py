@@ -10,9 +10,10 @@ k = 3 reproduces the UCI HAPT preprocessing (median filter + 20 Hz low-pass), so
 baseline already contains a weak median filter. k = 1 switches it off. Larger k is the defense.
 Bursts are always added to the RAW window, i.e. before any of this preprocessing.
 
-Classifiers (both small: tens of thousands of parameters, CPU-trainable in minutes):
+Classifiers (all small: tens of thousands of parameters, CPU-trainable in minutes):
     cnn : 3-layer 1D-CNN with global average pooling
     gru : 2-layer GRU, head on [last hidden state, mean hidden state]
+    feat: HAR-style statistical + spectral features (158) -> MLP (closest to the original UCI models)
 """
 import copy
 
@@ -60,7 +61,44 @@ class SmallGRU(nn.Module):
         return self.head(torch.cat([h[:, -1], h.mean(1)], dim=1))
 
 
-ARCHS = {"cnn": SmallCNN, "gru": SmallGRU}
+class FeatureMLP(nn.Module):
+    """HAR-style hand-crafted features (computed in torch, so it plugs into the same Pipeline) + small MLP.
+
+    Signals: the 6 axes + acc and gyro magnitude (8). Per signal: mean, std, min, max, median, q25, q75,
+    mean absolute deviation, energy, skewness, kurtosis, and 8 log band energies of the one-sided FFT
+    (bins 1..64, DC excluded); plus the 3 within-sensor axis correlations per sensor -> 8*19 + 6 = 158 features.
+    A different inductive bias from cnn/gru: summary statistics instead of learned temporal filters,
+    like the original 561-feature HAPT models.
+    """
+    N_FEAT = 8 * 19 + 6
+
+    def __init__(self, n_ch=6, n_classes=N_CLASSES, hidden=128):
+        super().__init__()
+        self.norm = nn.BatchNorm1d(self.N_FEAT)
+        self.mlp = nn.Sequential(nn.Linear(self.N_FEAT, hidden), nn.ReLU(), nn.Dropout(0.3),
+                                 nn.Linear(hidden, hidden // 2), nn.ReLU(), nn.Linear(hidden // 2, n_classes))
+
+    @staticmethod
+    def features(x):                                      # x: (B, 6, T)
+        mag = torch.stack([x[:, 0:3].norm(dim=1), x[:, 3:6].norm(dim=1)], 1)
+        s = torch.cat([x, mag], 1)                        # (B, 8, T)
+        mu = s.mean(-1, keepdim=True)
+        c = s - mu
+        sd = c.pow(2).mean(-1, keepdim=True).sqrt() + 1e-6
+        q = torch.quantile(s, torch.tensor([0.25, 0.5, 0.75], dtype=s.dtype), dim=-1)   # (3, B, 8)
+        stats = [mu[..., 0], sd[..., 0], s.amin(-1), s.amax(-1), q[1], q[0], q[2], c.abs().mean(-1),
+                 s.pow(2).mean(-1), (c / sd).pow(3).mean(-1), (c / sd).pow(4).mean(-1)]
+        spec = torch.fft.rfft(c, dim=-1).abs()[..., 1:65]  # (B, 8, 64)
+        bands = torch.log1p(spec.pow(2).reshape(*spec.shape[:2], 8, 8).sum(-1))       # (B, 8, 8)
+        z = c[:, :6] / sd[:, :6]
+        corr = [(z[:, i] * z[:, j]).mean(-1) for o in (0, 3) for i, j in ((o, o + 1), (o, o + 2), (o + 1, o + 2))]
+        return torch.cat([torch.stack(stats, -1).flatten(1), bands.flatten(1), torch.stack(corr, 1)], 1)
+
+    def forward(self, x):
+        return self.mlp(self.norm(self.features(x)))
+
+
+ARCHS = {"cnn": SmallCNN, "gru": SmallGRU, "feat": FeatureMLP}
 
 
 class Pipeline:

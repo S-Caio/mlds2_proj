@@ -6,7 +6,7 @@ We use the UCI *Smartphone-Based Recognition of Human Activities and Postural Tr
 
 1. inject noise bursts into the **raw** sensor signals (before any feature engineering), drawing the noise from **alpha-stable** distributions (Gaussian noise is the special case α = 2);
 2. turn the raw signals into the 561 standard HAPT features;
-3. train two compact time-series classifiers (1D-CNN, GRU) on clean raw windows and attack them with
+3. train three compact classifiers (1D-CNN, GRU, and a HAR-style feature MLP) on clean raw windows and attack them with
    **bounded** bursts, comparing random corruption with **attacker-selected** bursts under a query budget,
    and evaluate a **median-filter defense**.
 
@@ -55,9 +55,10 @@ sbatch run_featurize_perturbed.sh
 
 # 4. Attack experiments (independent of steps 1-3)
 mkdir -p logs/train_logs logs/attack_logs
-jt=$(sbatch --parsable run_train_classifiers.sh)          # cnn + gru, median k in {1,3,5,9}
-sbatch --dependency=afterok:$jt run_attacks.sh            # 26 array tasks
-python summarize_results.py                               # afterwards: tables + figures in results/
+jt=$(sbatch --parsable run_train_classifiers.sh)          # 3 seeds x {cnn, gru, feat} x median k in {1,3,5,9}
+sbatch --dependency=afterok:$jt run_attacks.sh            # 117 array tasks (39 runs x 3 seeds)
+python summarize_results.py                               # afterwards: means over seeds + figures
+python bootstrap_results.py                               # 95% CIs + paired contrasts
 ```
 
 > No access to the `ml_ds_proj` env (it lives in one person's home)? The `run_*.sh` scripts fall back to the
@@ -97,14 +98,15 @@ mlds2_proj/
 ├── models.py                       Preprocessing (median + low-pass) + 1D-CNN / GRU classifiers
 ├── train_classifiers.py            Trains both classifiers -> models/, results/clean_accuracy.csv
 ├── run_attacks.py                  Random vs. attacker-selected bursts, defense -> results/runs/
-├── summarize_results.py            Tables + figures from results/runs/
+├── summarize_results.py            Tables + figures from results/runs/ (means over seeds)
+├── bootstrap_results.py            Subject-level bootstrap CIs + paired contrasts over seeds
 ├── env_setup.sh                    Environment activation shared by all run_*.sh scripts
 │
 ├── run_process_data.sh             SLURM wrapper for process_data_fixed.py
 ├── run_perturb_data.sh             SLURM wrapper for perturb_data.py
 ├── run_featurize_perturbed.sh      SLURM array job for featurize_perturbed.py
-├── run_train_classifiers.sh        SLURM wrapper for train_classifiers.py
-├── run_attacks.sh                  SLURM array job for run_attacks.py (26 runs)
+├── run_train_classifiers.sh        SLURM array job for train_classifiers.py (one task per seed)
+├── run_attacks.sh                  SLURM array job for run_attacks.py (39 runs x 3 seeds)
 │
 ├── check_pipeline.py               Compares our features with the authors' (Spearman correlations, plots)
 ├── pipeline_diagnostics.py         Deeper tests that were used to tune the feature pipeline
@@ -290,9 +292,22 @@ authors'), so a query costs milliseconds instead of a re-run of the feature pipe
 
 | Script | What it does |
 |---|---|
-| `train_classifiers.py` | Trains a 1D-CNN and a GRU on 18 training subjects (3 more held out for model selection) for median kernels k ∈ {1, 3, 5, 9}; test accuracy for every test-time k -> `results/clean_accuracy.csv` |
-| `run_attacks.py` | 26 runs (13 per architecture), see below |
-| `summarize_results.py` | `results/summary.csv`, `results/curves.csv`, `results/fig_*.png` |
+| `train_classifiers.py` | Trains three classifiers on 18 training subjects (3 more held out for model selection) for median kernels k ∈ {1, 3, 5, 9}; test accuracy for every test-time k -> `results/clean_accuracy_seed<S>.csv` |
+| `run_attacks.py` | 39 runs (13 per architecture) per seed, see below |
+| `summarize_results.py` | `results/summary.csv`, `results/curves.csv`, `results/fig_*.png` (means over seeds) |
+| `bootstrap_results.py` | `results/bootstrap_{metrics,contrasts,by_activity}.csv`: 95 % CIs and paired differences |
+
+Classifiers (`models.py`): `cnn` (3-layer 1D-CNN), `gru` (2-layer GRU), and `feat`: 158 HAR-style statistical
+and spectral features per window (computed in torch) feeding a small MLP. `feat` stands in for the original
+561-feature models: it summarises the window instead of learning temporal filters.
+
+**Seeds and uncertainty.** Every experiment is repeated for 3 seeds (`models/seed<S>/`, `results/runs/seed<S>/`).
+A seed changes model initialisation, batch order and all attack randomness; the subject split is fixed.
+`bootstrap_results.py` resamples the **9 test subjects** (not windows: windows of one person are strongly
+correlated), averages over seeds inside each replicate and reports 95 % percentile intervals plus the
+seed-to-seed std. All conditions share the same resamples, so differences (search vs. random, α = 1.2 vs.
+Gaussian, defended vs. baseline) get **paired** intervals and a one-sided bootstrap p-value. With only 9
+subjects the intervals are deliberately conservative.
 
 Runs in `run_attacks.py --list`:
 

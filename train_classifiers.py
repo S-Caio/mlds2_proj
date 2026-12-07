@@ -1,7 +1,7 @@
 """
-train_classifiers.py -- train the two compact time-series classifiers on CLEAN training subjects.
+train_classifiers.py -- train the compact classifiers (cnn, gru, feat) on CLEAN training subjects.
 
-For every architecture (cnn, gru) and every training-time median kernel k this writes
+For every architecture (cnn, gru, feat) and every training-time median kernel k this writes
     models/<arch>_k<k>.pt
 and appends clean test accuracy / macro-F1 for every TEST-time kernel to
     results/clean_accuracy.csv
@@ -9,7 +9,8 @@ and appends clean test accuracy / macro-F1 for every TEST-time kernel to
 Subject-separated throughout: the 9 official UCI test subjects are never seen in training;
 3 of the 21 training subjects are held out for model selection (best validation macro-F1).
 
-    python train_classifiers.py                               # cnn + gru, k in {1, 3, 5, 9}
+    python train_classifiers.py                               # cnn + gru + feat, k in {1, 3, 5, 9}
+    python train_classifiers.py --seed 1 --models-dir models/seed1 --results results/clean_accuracy_seed1.csv
     python train_classifiers.py --archs cnn --median-ks 3 --epochs 5    # quick test
 """
 import argparse
@@ -28,7 +29,7 @@ VAL_USERS = (25, 27, 30)          # held-out training subjects for model selecti
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--archs", nargs="+", default=["cnn", "gru"])
+    ap.add_argument("--archs", nargs="+", default=["cnn", "gru", "feat"])
     ap.add_argument("--median-ks", nargs="+", type=int, default=[1, 3, 5, 9],
                     help="training-time median kernels (3 = UCI default = undefended baseline)")
     ap.add_argument("--test-ks", nargs="+", type=int, default=[1, 3, 5, 7, 9, 11])
@@ -65,7 +66,7 @@ def main():
             for tk in sorted(set(args.test_ks) | {k}):
                 p = pipe.with_median(tk)
                 yhat = p.predict(d["X"][te])
-                rows.append(dict(arch=arch, train_k=k, test_k=tk, acc=float(np.mean(yhat == d["y"][te])),
+                rows.append(dict(seed=args.seed, arch=arch, train_k=k, test_k=tk, acc=float(np.mean(yhat == d["y"][te])),
                                  macro_f1=macro_f1(d["y"][te], yhat), n_test=int(te.sum())))
                 print(f"  test  train-k {k} test-k {tk:2d}: acc {rows[-1]['acc']:.4f}  "
                       f"macro-F1 {rows[-1]['macro_f1']:.4f}", flush=True)
@@ -73,10 +74,10 @@ def main():
     new = pd.DataFrame(rows)
     if os.path.exists(args.results):
         old = pd.read_csv(args.results)
-        keys = ["arch", "train_k", "test_k"]
+        keys = ["seed", "arch", "train_k", "test_k"]
         old = old[~old.set_index(keys).index.isin(new.set_index(keys).index)]
         new = pd.concat([old, new], ignore_index=True)
-    new.sort_values(["arch", "train_k", "test_k"]).to_csv(args.results, index=False)
+    new.sort_values(["seed", "arch", "train_k", "test_k"]).to_csv(args.results, index=False)
     print(f"-> {args.results}")
 
 

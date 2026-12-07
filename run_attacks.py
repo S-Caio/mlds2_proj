@@ -15,7 +15,7 @@ Control modes (what the attacker may choose; everything else stays at the random
     placement+dist  : both
     full            : both + the noise realisation itself
 
-Experiments (one SLURM array task each, see experiment_list()):
+Experiments (13 per architecture x 3 architectures = 39 runs per seed; one SLURM array task each):
     main       default threat model; random/full + search in every control mode
     alpha      one alpha at a time (Gaussian vs alpha-stable at equal amplitude bound)
     amp / burst_len / channels   one-factor sweeps of A, L, C around the default
@@ -26,7 +26,7 @@ Outputs per run: results/runs/<run_id>/{summary.csv, curves.csv, bursts.csv.gz};
 summarize_results.py.
 
     python run_attacks.py --list                       # show all runs
-    python run_attacks.py --task-id 0 --n-tasks 26     # what the SLURM array does
+    python run_attacks.py --seed 1 --models-dir models/seed1 --out-dir results/runs/seed1 --task-id 0 --n-tasks 39
     python run_attacks.py --only main --arch cnn --queries 20 --n-eval 300     # quick test
 """
 import argparse
@@ -162,7 +162,7 @@ def run_attacks_on(pipe, X, y, sigma, tm, base, attacks, seed, rows, curves, bur
 # ===========================================================================
 def experiment_list():
     runs = []
-    for arch in ("cnn", "gru"):
+    for arch in ("cnn", "gru", "feat"):
         runs.append(dict(exp="main", arch=arch, tm={},
                          attacks=[("random", "full"), ("search", "placement"), ("search", "dist"),
                                   ("search", "placement+dist"), ("search", "full")]))
@@ -185,7 +185,7 @@ def run_one(spec, d, X, y, info, args):
     tm = replace(ThreatModel(), **spec["tm"])
     if args.queries:
         tm = replace(tm, queries=args.queries)
-    run_id = f"{spec['exp']}__{spec['arch']}__{tm.tag()}"
+    run_id = f"{spec['exp']}__{spec['arch']}__{tm.tag()}__s{args.seed}"
     out_dir = os.path.join(args.out_dir, run_id)
     if os.path.exists(os.path.join(out_dir, "summary.csv")) and not args.overwrite:
         print(f"skip {run_id} (done)", flush=True)
@@ -195,7 +195,7 @@ def run_one(spec, d, X, y, info, args):
     # the random-corruption draw: identical for every method / pipeline of this run (paired comparisons)
     base = random_candidates(tm, len(y), np.random.default_rng(_seed(args.seed, "base", tm.tag())))
     rows, curves, bursts = [], [], []
-    meta = dict(exp=spec["exp"], arch=spec["arch"], run_id=run_id)
+    meta = dict(exp=spec["exp"], arch=spec["arch"], seed=args.seed, run_id=run_id)
     load = lambda k: Pipeline.load(os.path.join(args.models_dir, f"{spec['arch']}_k{k}.pt"))
 
     if spec["exp"] != "defense":
