@@ -11,8 +11,19 @@ Everything that was being tuned against the authors' X_train lives in CFG:
                (mean/std/mad/max/min/sma/energy/iqr/entropy/skewness/kurtosis).
                (1, 65) = one-sided spectrum without DC (won the sweep).
                maxInds, meanFreq and band energies always use the fixed bins 1..64.
-  entropy    : 'log_energy' | 'shannon_raw' | 'shannon_norm' | 'shannon_abs'
+  entropy    : 'matlab_uint8' | 'log_energy' | 'shannon_raw' | 'shannon_norm' | 'shannon_abs'
+               'matlab_uint8' = MATLAB Image Processing Toolbox entropy(): the signal is converted
+               with im2uint8 (clip to [0, 1], x255, round) and the entropy (log2) of its 256-bin
+               histogram is taken. This explains the authors' values exactly, incl. the many
+               gravity windows that sit at the minimum (entropy 0 = all samples clipped to one bin).
+  f_entropy_scale : the FFT magnitudes are divided by this before the entropy (WINDOW/2 = the
+               one-sided amplitude spectrum 2|X|/N). Use 1.0 with the old 'log_energy' mode.
+  mad        : 'mean' = mean absolute deviation (MATLAB mad() default, matches the authors);
+               'median' = statsmodels median absolute deviation / 0.6745 (old behaviour)
   gyro_hp_hz : None, or cutoff (Hz) of a low-pass that is subtracted from the gyro signals
+  gyro_hp_order : order of that low-pass (2 matches the authors' tBodyGyro-mean exactly; 3 did not)
+  jerk_dt    : True = jerk in units/s (diff / dt); False = plain sample difference, which is what
+               the authors used (only visible in the entropy features, the rest is scale-free)
   gyro_center: subtract the whole-recording mean from each gyro axis
   window_shift : constant offset (samples) added to every window start (negative = earlier)
   jerk_lag   : 0 = forward difference (jerk[i] = x[i+1]-x[i]); 1 = backward difference
@@ -40,7 +51,10 @@ NYQ = SAMPLING_FREQ / 2.0
 WINDOW = 128
 STEP = 64
 
-CFG = dict(fft_demean=False, bins=(1, 65), entropy="log_energy", gyro_hp_hz=0.1, gyro_center=False,
+# Defaults reproduce the authors' features (see docstring); the pre-Dec-2026 pipeline was
+# entropy="log_energy", gyro_hp_order=3, jerk_dt=True, mad="median", f_entropy_scale=1.0.
+CFG = dict(fft_demean=False, bins=(1, 65), entropy="matlab_uint8", f_entropy_scale=WINDOW / 2, mad="mean",
+           gyro_hp_hz=0.1, gyro_hp_order=2, gyro_center=False, jerk_dt=False,
            window_shift=-2, jerk_lag=0, ar_demean=False,
            noise_hz=20.0, noise_order=3, median_k=3, zero_phase=False)
 
@@ -98,7 +112,7 @@ def butterworth_components(signal, is_acc):
             total = total - total.mean()
         hz = CFG["gyro_hp_hz"]
         if hz:
-            b, a = butter(3, hz / NYQ)
+            b, a = butter(CFG["gyro_hp_order"], hz / NYQ)
             return None, total - lfilter(b, a, total)
         return None, total
     gravity = lfilter(_B_GRAV, _A_GRAV, total)
@@ -113,7 +127,7 @@ def _lag(x, n):
 def generate_time_signals(raw_dic):
     """raw_dic[expXX_userYY] (acc_X..gyro_Z) -> time_sig_dic: 15 axial + 5 magnitude signals."""
     time_sig_dic = {}
-    dt = 1.0 / SAMPLING_FREQ
+    dt = 1.0 / SAMPLING_FREQ if CFG["jerk_dt"] else 1.0
     for key in sorted(raw_dic.keys()):
         raw_df = raw_dic[key]
         out = {}
@@ -192,14 +206,21 @@ def fast_fourier_transform(t_window):
 # ===========================================================================
 def mean_axial(df): return list(np.asarray(df).mean(axis=0))
 def std_axial(df):  return list(np.asarray(df).std(axis=0))
-def mad_axial(df):  return list(median_deviation(np.asarray(df), axis=0))
+def _mad(a):
+    a = np.asarray(a, dtype=float)
+    if CFG["mad"] == "mean":                          # MATLAB mad() default: mean absolute deviation
+        return np.abs(a - a.mean(axis=0)).mean(axis=0)
+    return median_deviation(a, axis=0)               # statsmodels: median abs. deviation / 0.6745
+
+
+def mad_axial(df):  return list(_mad(df))
 def max_axial(df):  return list(np.asarray(df).max(axis=0))
 def min_axial(df):  return list(np.asarray(df).min(axis=0))
 def IQR_axial(df):  return list(IQR(np.asarray(df), axis=0))
 
 def mean_mag(c): return float(np.mean(c))
 def std_mag(c):  return float(np.std(c))
-def mad_mag(c):  return float(median_deviation(np.asarray(c)))
+def mad_mag(c):  return float(_mad(c))
 def max_mag(c):  return float(np.max(c))
 def min_mag(c):  return float(np.min(c))
 def IQR_mag(c):  return float(IQR(np.asarray(c)))
@@ -210,6 +231,11 @@ def _entropy_value(x):
     mode = CFG["entropy"]
     if mode == "shannon_abs":                         # scipy entropy of |x| (original repo)
         return float(entropy(np.abs(x)))
+    if mode == "matlab_uint8":                        # MATLAB entropy(): im2uint8 (clip [0,1]) + 256-bin histogram, log2
+        u = np.clip(np.round(x * 255.0), 0, 255).astype(np.int64)
+        c = np.bincount(u, minlength=256)
+        p = c[c > 0] / float(c.sum())
+        return float(-(p * np.log2(p)).sum())
     x2 = x ** 2
     if mode == "log_energy":                          # sum(log(x^2))
         return float(np.log(x2[x2 > 0]).sum())
@@ -400,7 +426,7 @@ def f_axial_features_generation(f_window):
         full = axial_df[cols[c:c + 3]]
         d = full.iloc[lo:hi]
         out += (mean_axial(d) + std_axial(d) + mad_axial(d) + max_axial(d) + min_axial(d)
-                + [f_sma_axial(d)] + f_energy_axial(d) + IQR_axial(d) + entropy_axial(d)
+                + [f_sma_axial(d)] + f_energy_axial(d) + IQR_axial(d) + entropy_axial(d / CFG["f_entropy_scale"])
                 + f_max_Inds_axial(full) + f_mean_Freq_axial(full)
                 + f_skewness_and_kurtosis_axial(d) + f_all_bands_energy_axial(full))
     return out  # 3 x 79 = 237
@@ -413,7 +439,7 @@ def f_mag_features_generation(f_window):
         full = f_window[col]
         m = full.iloc[lo:hi]
         out += [mean_mag(m), std_mag(m), mad_mag(m), max_mag(m), min_mag(m), f_sma_mag(m),
-                f_energy_mag(m), IQR_mag(m), entropy_mag(m), f_max_Inds_mag(full),
+                f_energy_mag(m), IQR_mag(m), entropy_mag(m / CFG["f_entropy_scale"]), f_max_Inds_mag(full),
                 f_mean_Freq_mag(full), f_skewness_mag(m), f_kurtosis_mag(m)]
     return out  # 4 x 13 = 52
 
