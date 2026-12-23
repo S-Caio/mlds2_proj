@@ -101,6 +101,15 @@ def config_id(sensor, axes, p):
 def build_grid(max_order=2):
     keys = list(GRID)
     params = [dict(zip(keys, vals)) for vals in itertools.product(*GRID.values())]
+    # beta has no effect at alpha = 2 (Gaussian): keep one config there, labelled beta = 0.
+    # (The 504-config run of 15 Dec 2026 still has six identical copies, a2_b-1 ... a2_b1.)
+    out = []
+    for p in params:
+        if p["alpha"] == 2:
+            p = dict(p, beta=0.0)
+        if p not in out:
+            out.append(p)
+    params = out
     return [(sensor, axes, p) for sensor, axes in channel_sets(max_order) for p in params]
 
 
@@ -291,7 +300,7 @@ def main():
     assert not set(train_users) & set(test_users), "train/test subjects overlap"
     per_cfg_mb = sum(os.path.getsize(r["acc"]) for (e, u), r in recs.items() if u in test_users) / 1e6 * 0.75
     print(f"{len(grid)} configs ({len(channel_sets(args.max_order))} channel sets x "
-          f"{int(np.prod([len(v) for v in GRID.values()]))} parameter points); "
+          f"{len(build_grid(args.max_order)) // len(channel_sets(args.max_order))} parameter points); "
           f"~{per_cfg_mb:.0f} MB each, ~{len(grid) * per_cfg_mb / 1e3:.1f} GB total", flush=True)
     if args.dry_run:
         for g in grid:

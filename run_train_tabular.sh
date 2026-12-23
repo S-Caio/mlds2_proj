@@ -6,7 +6,7 @@
 #SBATCH --time=02:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=8G
-# Tabular classifiers (svm_rbf, svm_linear, xgb, rf, logreg) on our 561 clean features, same subject splits
+# Tabular classifiers (svm_rbf, svm_linear, xgb, rf, logreg, mlp) on our 561 clean features, same subject splits
 # and seeds as the NN runs (train_classifiers.py): array task i -> split = i // 3 - 1 (-1 = official,
 # 0..4 = CV fold), seed = i % 3. Needs output/har_features_scaled.parquet (run_process_data.sh first).
 #   -> output/tabular/models/<split>/seed<S>/<arch>.joblib, output/tabular/results/clean_accuracy_tabular.csv

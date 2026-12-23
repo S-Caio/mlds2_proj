@@ -18,8 +18,9 @@ Window positions: feature windows start at label_start - 2 (har_utils window_shi
 start used as 0-based index), NN windows at label_start - 1 (raw_windows.make_windows); both 128 long.
 
     python evaluate_perturbed.py --task-id 0 --n-tasks 1 --filter '^acc_X__a2_'   # quick test
+    sbatch run_evaluate_perturbed.sh --tab-archs mlp --nn-archs --tag mlp         # one new model only
     sbatch run_evaluate_perturbed.sh                                              # all 504 configs
-Writes output/perturbed_eval/parts/<task>.csv; combine + plot with plot_asr.py.
+Writes output/perturbed_eval/parts/[<tag>_]<task>.csv; combine + plot with plot_asr.py.
 """
 import argparse
 import glob
@@ -45,7 +46,7 @@ TAB_MODELS = "output/tabular/models/official"
 NN_MODELS = "models"
 TEST_SUBJECTS = "dataset/Test/subject_id_test.txt"
 OUT = "output/perturbed_eval/parts"
-TAB_ARCHS = ["svm_linear", "svm_rbf", "logreg", "xgb", "rf"]
+TAB_ARCHS = ["svm_linear", "svm_rbf", "logreg", "xgb", "rf", "mlp"]
 NN_ARCHS = ["cnn", "gru", "feat"]
 SEEDS = [0, 1, 2]
 WINDOW, STEP, FS = 128, 64, 50
@@ -113,6 +114,66 @@ def asr_rows(meta, family, arch, seed, y, clean_pred, pert_pred, masks):
     return row
 
 
+class Evaluator:
+    """Clean-trained models + their clean predictions; predict(cdir) scores one perturbed config."""
+
+    def __init__(self, tab_archs=TAB_ARCHS, nn_archs=NN_ARCHS):
+        self.users = test_users()
+        self.lab = labels()
+        self.scaler = load_scaler(SCALER)
+
+        # ---- clean reference: tabular (our features) ----
+        clean = pd.read_parquet(FEATURES)
+        clean = clean[clean.user_Id.isin(self.users)].reset_index(drop=True)
+        self.cols = [c for c in clean.columns if c not in ("activity_Id", "user_Id")]
+        self.y_tab = clean["activity_Id"].to_numpy() - 1
+        self.fwin = feature_window_starts(self.lab)
+        assert len(self.fwin) == len(clean)
+        assert (self.fwin[:, 1] == clean["user_Id"].to_numpy()).all()
+        self.tab = {(a, s): joblib.load(os.path.join(TAB_MODELS, f"seed{s}", f"{a}.joblib"))["model"]
+                    for a in tab_archs for s in SEEDS}
+        Xc = invert_minmax(clean, self.scaler)[self.cols].to_numpy(np.float32)
+        self.tab_clean = {k: m.predict(Xc) for k, m in self.tab.items()}
+
+        # ---- clean reference: NNs (raw windows) ----
+        self.nn = {(a, s): Pipeline.load(os.path.join(NN_MODELS, f"seed{s}", f"{a}_k3.pt"))
+                   for a in nn_archs for s in SEEDS}
+        if self.nn:
+            cw = make_windows(load_test_recordings(CLEAN_RAW, set(self.users)), self.lab)
+            self.y_nn, self.nn_start = cw["y"], cw["start"]
+            self.nwin = np.stack([cw["exp"], cw["user"], cw["start"]], 1)
+            self.nn_clean = {k: p.predict(cw["X"]) for k, p in self.nn.items()}
+        print(f"clean: {len(clean)} feature windows; models: tabular {tab_archs}, NN {nn_archs}", flush=True)
+
+    def predict(self, cdir):
+        """Yields (family, arch, seed, y, clean_pred, pert_pred, masks, window users) for every model."""
+        bursts = pd.read_csv(os.path.join(cdir, "bursts.csv"))
+        if self.tab:
+            f = pd.read_parquet(os.path.join(cdir, "features", "har_features_scaled.parquet"))
+            assert len(f) == len(self.y_tab) and (f["activity_Id"].to_numpy() - 1 == self.y_tab).all()
+            Xp = invert_minmax(f, self.scaler)[self.cols].to_numpy(np.float64)
+            Xp = np.clip(Xp, -1e30, 1e30).astype(np.float32)          # float32 models: keep values finite
+            hit, spill = groups(self.fwin, bursts)
+            masks = dict(hit=hit, spill=spill, all=np.ones(len(hit), bool))
+            for (a, s), mdl in self.tab.items():
+                yield ("tabular (561 features)", a, s, self.y_tab, self.tab_clean[(a, s)], mdl.predict(Xp),
+                       masks, self.fwin[:, 1])
+        if self.nn:
+            pw = make_windows(load_test_recordings(os.path.join(cdir, "RawData"), set(self.users)), self.lab)
+            assert (pw["y"] == self.y_nn).all() and (pw["start"] == self.nn_start).all()
+            hit, spill = groups(self.nwin, bursts)
+            masks = dict(hit=hit, spill=spill, all=np.ones(len(hit), bool))
+            for (a, s), p in self.nn.items():
+                yield ("NN (raw windows)", a, s, self.y_nn, self.nn_clean[(a, s)], p.predict(pw["X"]),
+                       masks, self.nwin[:, 1])
+
+
+def config_meta(cdir):
+    m = json.load(open(os.path.join(cdir, "config.json")))
+    return dict(config_id=m["config_id"], sensor=m["sensor"], axes="".join(m["axes"]),
+                n_axes=len(m["axes"]), alpha=m["alpha"], beta=m["beta"])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--perturbed-dir", default=PERTURBED)
@@ -120,6 +181,9 @@ def main():
     ap.add_argument("--task-id", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)))
     ap.add_argument("--n-tasks", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_COUNT", 1)))
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--tab-archs", nargs="*", default=TAB_ARCHS, help="tabular models (may be empty)")
+    ap.add_argument("--nn-archs", nargs="*", default=NN_ARCHS, help="raw-window NNs (may be empty)")
+    ap.add_argument("--tag", default="", help="prefix of the part files, so a partial run adds to the others")
     args = ap.parse_args()
     torch.set_num_threads(int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
 
@@ -129,60 +193,18 @@ def main():
     cdirs = cdirs[args.task_id::args.n_tasks]
     print(f"task {args.task_id}/{args.n_tasks}: {len(cdirs)} configs", flush=True)
 
-    users = test_users()
-    lab = labels()
-    scaler = load_scaler(SCALER)
-
-    # ---- clean reference: tabular (our features) ----
-    clean = pd.read_parquet(FEATURES)
-    clean = clean[clean.user_Id.isin(users)].reset_index(drop=True)
-    cols = [c for c in clean.columns if c not in ("activity_Id", "user_Id")]
-    y_tab = clean["activity_Id"].to_numpy() - 1
-    fwin = feature_window_starts(lab)
-    assert len(fwin) == len(clean)
-    assert (fwin[:, 1] == clean["user_Id"].to_numpy()).all()
-    tab = {(a, s): joblib.load(os.path.join(TAB_MODELS, f"seed{s}", f"{a}.joblib"))["model"]
-           for a in TAB_ARCHS for s in SEEDS}
-    Xc = invert_minmax(clean, scaler)[cols].to_numpy(np.float32)
-    tab_clean = {k: m.predict(Xc) for k, m in tab.items()}
-
-    # ---- clean reference: NNs (raw windows) ----
-    cw = make_windows(load_test_recordings(CLEAN_RAW, set(users)), lab)
-    y_nn = cw["y"]
-    nwin = np.stack([cw["exp"], cw["user"], cw["start"]], 1)
-    nn = {(a, s): Pipeline.load(os.path.join(NN_MODELS, f"seed{s}", f"{a}_k3.pt")) for a in NN_ARCHS for s in SEEDS}
-    nn_clean = {k: p.predict(cw["X"]) for k, p in nn.items()}
-    print(f"clean: {len(clean)} feature windows, {len(y_nn)} raw windows", flush=True)
-
+    ev = Evaluator(args.tab_archs, args.nn_archs)
     os.makedirs(args.out, exist_ok=True)
     rows = []
     for i, cdir in enumerate(cdirs, 1):
         t0 = time.time()
-        m = json.load(open(os.path.join(cdir, "config.json")))
-        meta = dict(config_id=m["config_id"], sensor=m["sensor"], axes="".join(m["axes"]),
-                    n_axes=len(m["axes"]), alpha=m["alpha"], beta=m["beta"])
-        bursts = pd.read_csv(os.path.join(cdir, "bursts.csv"))
+        meta = config_meta(cdir)
+        for family, a, s, y, clean_pred, pert_pred, masks, _ in ev.predict(cdir):
+            rows.append(asr_rows(meta, family, a, s, y, clean_pred, pert_pred, masks))
+        print(f"[{i}/{len(cdirs)}] {meta['config_id']} ({time.time() - t0:.0f}s)", flush=True)
 
-        # tabular
-        f = pd.read_parquet(os.path.join(cdir, "features", "har_features_scaled.parquet"))
-        assert len(f) == len(clean) and (f["activity_Id"].to_numpy() - 1 == y_tab).all()
-        Xp = invert_minmax(f, scaler)[cols].to_numpy(np.float64)
-        Xp = np.clip(Xp, -1e30, 1e30).astype(np.float32)          # float32 models: keep values finite
-        hit, spill = groups(fwin, bursts)
-        masks = dict(hit=hit, spill=spill, all=np.ones(len(hit), bool))
-        for (a, s), mdl in tab.items():
-            rows.append(asr_rows(meta, "tabular (561 features)", a, s, y_tab, tab_clean[(a, s)], mdl.predict(Xp), masks))
-
-        # NNs
-        pw = make_windows(load_test_recordings(os.path.join(cdir, "RawData"), set(users)), lab)
-        assert (pw["y"] == y_nn).all() and (pw["start"] == cw["start"]).all()
-        hit, spill = groups(nwin, bursts)
-        masks = dict(hit=hit, spill=spill, all=np.ones(len(hit), bool))
-        for (a, s), p in nn.items():
-            rows.append(asr_rows(meta, "NN (raw windows)", a, s, y_nn, nn_clean[(a, s)], p.predict(pw["X"]), masks))
-        print(f"[{i}/{len(cdirs)}] {m['config_id']} ({time.time() - t0:.0f}s)", flush=True)
-
-    out = os.path.join(args.out, f"task{args.task_id:03d}_of{args.n_tasks}.csv")
+    tag = f"{args.tag}_" if args.tag else ""
+    out = os.path.join(args.out, f"{tag}task{args.task_id:03d}_of{args.n_tasks}.csv")
     pd.DataFrame(rows).to_csv(out, index=False)
     print(f"-> {out}")
 

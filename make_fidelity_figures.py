@@ -106,7 +106,7 @@ def fig_sorted(r):
     ax.legend(handles=[plt.Line2D([], [], color=C_OLD, lw=2, label="before (1 Dec pipeline)"),
                        plt.Line2D([], [], color=C_NEW, lw=2, label="after (current pipeline)")],
               frameon=False, loc="lower left")
-    fig.savefig(f"{OUT}/1_r2_ranked.png"); plt.close(fig)
+    fig.savefig(f"{OUT}/1_r2_ranked.png"); fig.savefig(f"{OUT}/1_r2_ranked.pdf"); plt.close(fig)
 
 
 def fig_by_stat(r):
@@ -130,7 +130,7 @@ def fig_by_stat(r):
     ax.grid(axis="x", color=GRID, lw=0.8); ax.set_axisbelow(True)
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(0, 1.06), ncol=2)
     ax.set_title("Reproduced features by statistic", loc="left", fontsize=11, pad=22)
-    fig.savefig(f"{OUT}/2_reproduced_by_statistic.png"); plt.close(fig)
+    fig.savefig(f"{OUT}/2_reproduced_by_statistic.png"); fig.savefig(f"{OUT}/2_reproduced_by_statistic.pdf"); plt.close(fig)
 
 
 EXAMPLES = [  # (1-based feature index, short title, fixed?)
@@ -163,7 +163,7 @@ def fig_examples(A_old, A_new, B, r, n=3000, seed=0):
     fig.suptitle("Our feature (x) vs. the authors' (y), 3,000 random windows; a straight line = reproduced",
                  x=0.01, ha="left", fontsize=11)
     fig.tight_layout()
-    fig.savefig(f"{OUT}/3_examples_scatter.png"); plt.close(fig)
+    fig.savefig(f"{OUT}/3_examples_scatter.png"); fig.savefig(f"{OUT}/3_examples_scatter.pdf"); plt.close(fig)
 
 
 def fig_classifier(res):
@@ -186,7 +186,7 @@ def fig_classifier(res):
     fig.suptitle("Classifier trained on authors' X_train, tested on the 9 test subjects (axis starts at 90%)",
                  x=0.01, ha="left", fontsize=10)
     fig.tight_layout()
-    fig.savefig(f"{OUT}/4_classifier_check.png"); plt.close(fig)
+    fig.savefig(f"{OUT}/4_classifier_check.png"); fig.savefig(f"{OUT}/4_classifier_check.pdf"); plt.close(fig)
 
 
 def main():

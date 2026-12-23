@@ -7,7 +7,7 @@ plot_asr.py -- combine output/perturbed_eval/parts/*.csv (evaluate_perturbed.py)
 Writes to output/perturbed_eval/:
     asr_per_config.csv            one row per config x model, mean over seeds 0..2 (+ sd)
     asr_summary_by_model.csv      per model x sensor x n_axes, mean over alpha, beta and channel sets
-    figures/overview_<group>.png  every model; columns = accelerometer / gyroscope x single axis / two axes
+    figures/overview_<group>.png/.pdf  every model; columns = accelerometer / gyroscope x single axis / two axes
                                   (two-axis = both axes perturbed at once; averaged over the channel sets)
     figures/<family>_<arch>_<group>.png  one model; one panel per channel set, single axes and axis pairs
                                   separated
@@ -15,6 +15,7 @@ ASR = misclassified under perturbation / correct on clean input; group 'hit' = w
 """
 import argparse
 import glob
+import shutil
 import os
 
 import matplotlib
@@ -26,15 +27,16 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 
 OUT = "output/perturbed_eval"
+TEXT_FIG = "texts/figures"
 # sequential blue ramp (dataviz reference palette, steps 100..700)
 BLUES = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0",
          "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"]
 CMAP = LinearSegmentedColormap.from_list("asr_blues", BLUES)
 INK, INK2 = "#1f1f1f", "#5c5c5c"
-MODELS = [("tabular (561 features)", a) for a in ["svm_linear", "svm_rbf", "logreg", "xgb", "rf"]] + \
-         [("NN (raw windows)", a) for a in ["cnn", "gru", "feat"]]
+MODELS = [("tabular (561 features)", a) for a in ["svm_linear", "svm_rbf", "logreg", "xgb", "rf", "mlp"]] + \
+         [("NN (raw windows)", a) for a in ["cnn", "gru"]]   # "feat" (raw-window MLP) left out of the write-up
 NICE = {"svm_linear": "Linear SVM", "svm_rbf": "RBF SVM", "logreg": "Logistic regression", "xgb": "XGBoost",
-        "rf": "Random forest", "cnn": "1D-CNN", "gru": "GRU", "feat": "Feature MLP (158 features)"}
+        "rf": "Random forest", "mlp": "Feature MLP", "cnn": "1D CNN", "gru": "GRU", "feat": "Raw-data MLP"}
 GROUP_TXT = {"hit": "windows overlapping a burst", "spill": "windows ≤5 s after a burst (no overlap)",
              "all": "all test windows"}
 SENSOR_TXT = {"acc": "Accelerometer", "gyro": "Gyroscope"}
@@ -126,6 +128,7 @@ def model_figure(pc, family, arch, group, path):
              color=INK, weight="semibold")
     colorbar(fig, im, [0.40, 0.05, 0.22, 0.022])
     fig.savefig(path, dpi=150, facecolor="white")
+    fig.savefig(os.path.splitext(path)[0] + ".pdf", facecolor="white")
     plt.close(fig)
 
 
@@ -153,6 +156,10 @@ def overview_figure(pc, group, path):
              fontsize=8, color=INK2)
     colorbar(fig, im, [0.45, 0.028, 0.3, 0.007])
     fig.savefig(path, dpi=150, facecolor="white")
+    pdf = os.path.splitext(path)[0] + ".pdf"
+    fig.savefig(pdf, facecolor="white")
+    # the write-up (texts/) can only read files below its own folder: keep a copy there
+    shutil.copy(pdf, os.path.join(TEXT_FIG, os.path.basename(pdf)))
     plt.close(fig)
 
 
@@ -170,6 +177,7 @@ def main():
     s.reset_index().to_csv(os.path.join(OUT, "asr_summary_by_model.csv"), index=False)
     fdir = os.path.join(OUT, "figures")
     os.makedirs(fdir, exist_ok=True)
+    os.makedirs(TEXT_FIG, exist_ok=True)
     for g in args.group:
         overview_figure(pc, g, os.path.join(fdir, f"overview_{g}.png"))
         for family, arch in MODELS:

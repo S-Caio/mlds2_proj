@@ -1,0 +1,13 @@
+group,activity,windows,share_pct,train,test
+Basic activity,Walking,1722,15.8,1226,496
+Basic activity,Walking upstairs,1544,14.1,1073,471
+Basic activity,Walking downstairs,1407,12.9,987,420
+Basic activity,Sitting,1801,16.5,1293,508
+Basic activity,Standing,1979,18.1,1423,556
+Basic activity,Lying,1958,17.9,1413,545
+Postural transition,Stand → sit,70,0.6,47,23
+Postural transition,Sit → stand,33,0.3,23,10
+Postural transition,Sit → lie,107,1.0,75,32
+Postural transition,Lie → sit,85,0.8,60,25
+Postural transition,Stand → lie,139,1.3,90,49
+Postural transition,Lie → stand,84,0.8,57,27

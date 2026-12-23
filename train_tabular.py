@@ -25,6 +25,8 @@ Classifiers (arch):
     xgb        : XGBoost, grid over max_depth / learning rate, early stopping on validation log-loss
     rf         : random forest, grid over max_features
     logreg     : multinomial logistic regression, grid over C
+    mlp        : MLP (ReLU, Adam), grid over hidden layers / L2 alpha; early stopping on a random 10% of
+                 the fit windows (sklearn's internal split), model selection still on validation subjects
 
     python train_tabular.py                          # official split, seed 0, all archs
     python train_tabular.py --fold 2 --seed 1
@@ -44,6 +46,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import confusion_matrix, f1_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -97,6 +100,7 @@ def grid(arch, quick=False):
         "xgb": dict(max_depth=[4, 6], learning_rate=[0.1, 0.05]),
         "rf": dict(max_features=["sqrt", 0.1]),
         "logreg": dict(C=[0.1, 1, 10]),
+        "mlp": dict(hidden=[(256,), (256, 128)], alpha=[1e-4, 1e-2]),
     }[arch]
     if quick:
         g = {k: v[:1] for k, v in g.items()}
@@ -119,6 +123,10 @@ def make_model(arch, params, seed, n_jobs):
                             max_depth=params["max_depth"], learning_rate=params["learning_rate"],
                             subsample=0.8, colsample_bytree=0.5, tree_method="hist",
                             n_jobs=n_jobs, random_state=seed)
+    elif arch == "mlp":
+        clf = MLPClassifier(hidden_layer_sizes=params["hidden"], alpha=params["alpha"], max_iter=500,
+                            early_stopping=True, validation_fraction=0.1, n_iter_no_change=20,
+                            random_state=seed)
     else:
         raise ValueError(arch)
     return make_pipeline(StandardScaler(), clf)
@@ -155,7 +163,7 @@ def load_features(features=FEATURES, scaler=SCALER):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--archs", nargs="+", default=["svm_rbf", "svm_linear", "xgb", "rf", "logreg"])
+    ap.add_argument("--archs", nargs="+", default=["svm_rbf", "svm_linear", "xgb", "rf", "logreg", "mlp"])
     ap.add_argument("--fold", type=int, default=-1, help="-1 = official split, 0..4 = CV fold")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--features", default=FEATURES)
