@@ -2,7 +2,7 @@
 #import "experiment_tables.typ": perturbation-table, hyperparam-table
 #import "scale_tables.typ": clean-scale-table, noise-scale-table, asr-sensor-table, burst-figure, asr-sensor-figure
 #import "asr_table.typ": asr-table, asr-axis-table, collapse-table, sensor-limit-table
-#import "param_figures.typ": alpha-sensor-figure, beta-sensor-figure, beta-model-figure, axes-model-figure, alpha-trees-figure, alpha-acc-figure, beta-trees-figure, beta-acc-figure, beta-symmetry-figure, sweep-acc-figure, sweep-gyro-figure, beta-axis-figure, offset-figure
+#import "param_figures.typ": alpha-sensor-figure, beta-sensor-figure, beta-model-figure, axes-model-figure, alpha-trees-figure, alpha-acc-figure, beta-trees-figure, beta-acc-figure, beta-symmetry-figure, sweep-acc-figure, sweep-gyro-figure, beta-axis-figure, offset-figure, sweep-limit-acc-figure, sweep-limit-gyro-figure
 
 == Preliminary Results
 === _Blind perturbations to UCI smartphone recognition dataset_
@@ -109,7 +109,7 @@ At smaller scales, $alpha$ matters a great deal (@fig:sweep-acc[Figures] @fig:sw
 
 - *SVMs, logistic regression and feature MLP:* $k approx 0.3$ to $1$ on the accelerometer, $1$ to $3$ on the gyroscope.
 - *Random forest and XGBoost:* $k approx 1$ to $3$ on the accelerometer. On the gyroscope there is no such range: ASR stays at about 5% or less even at $k = 10$.
-- *CNN and GRU:* $k approx 3$ to $10$ on both sensors.
+- *CNN and GRU:* $k approx 3$ to $10$ on both sensors, as long as the signal is not limited to the sensor range (see below).
 
 At equal $k$, the accelerometer remains the weaker point for the tabular models (at $k = 1$, 68% ASR against 30% for the RBF SVM). For the GRU it is the gyroscope at larger scales (at $k = 10$, 32% against 18%).
 
@@ -117,7 +117,7 @@ The sign of $beta$ matters mostly at large scales. On lying windows with noise o
 
 === Limiting the signal to the sensor range
 
-A real sensor cannot record arbitrarily large values. We therefore repeated the $gamma = 1$ experiment on single axes with the perturbed signal limited to the sensor range (@tab:sensor-limit).
+So far the noise was unlimited, which shows the full effect of the $alpha$-stable tails. A real sensor, however, cannot record arbitrarily large values. We therefore repeated the single-axis experiments with the perturbed signal limited to the sensor range, first at $gamma = 1$ (@tab:sensor-limit) and then for the whole scale sweep.
 
 #sensor-limit-table
 
@@ -125,11 +125,25 @@ The effect is largest for the CNN: at $alpha = 0.5$, its ASR drops from 59% to 8
 
 Limiting the features instead shows how much of the damage comes from feature values outside the training range. For the linear SVM, logistic regression and the feature MLP this is a large part on the gyroscope (24 to 39 points) but a small one on the accelerometer (1 to 4 points). The RBF SVM collapses in either case.
 
+@fig:sweep-limit-acc[Figures] @fig:sweep-limit-gyro[and] show the scale sweep with the limited signal, using the same burst positions and random numbers as the unlimited sweep.
+
+#sweep-limit-acc-figure
+
+#sweep-limit-gyro-figure
+
+For the tabular models, most of the effect of $alpha$ remains. At $k = 0.3$ on the accelerometer, going from $alpha = 2$ to $alpha = 0.5$ still adds 63 points for the RBF SVM (67 without the limit) and 44 to 50 points for the linear SVM, logistic regression and the feature MLP (56 to 58 without). For the tree-based models it adds 11 to 22 points (19 to 29 without). Heavy tails thus help most when the noise is small, even if the sensor saturates.
+
+The neural networks change the most. On the accelerometer, the ASR at $k = 10$ drops from 51% to 9% for the CNN and from 18% to 9% for the GRU. The gyroscope then becomes the weaker sensor for both, with 22% for the CNN (38% without the limit) and 29% for the GRU (32% without).
+
+The effect of the sign of $beta$ also shrinks. On lying windows with noise on the accelerometer X axis at $k = 3$, the gap between positive and negative $beta$ falls from 27 to 4 points for the CNN, from 25 to 7 for the GRU, and from 22 to 11 for the random forest. For XGBoost it stays at 23.
+
 == Conclusion
 
 These results are preliminary. The noise scale largely decides which conclusions can be drawn: at $gamma = 1$ several models were already at their ceiling, which hid a strong effect of $alpha$. Comparisons between models or sensors should therefore be made over a range of scales.
 
-The main sources of uncertainty are the 9 test subjects and the 3 training seeds, which matter especially for the GRU. Except in @tab:sensor-limit, the noise was not limited to the sensor range, so the larger scales and smaller values of $alpha$ include values that a real sensor could not record. This matters most for the CNN; the next step is to repeat the scale sweep with this limit.
+The main sources of uncertainty are the 9 test subjects and the 3 training seeds, which matter especially for the GRU. The scale sweeps use only 3 repetitions and single axes.
+
+Whether the noise is limited to the sensor range matters most for the neural networks: without the limit, much of their vulnerability comes from values that a real sensor could not record. For the tabular models, the strong effect of $alpha$ at small scales holds in both cases.
 
 == Appendix: results per axis
 

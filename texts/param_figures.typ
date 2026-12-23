@@ -141,3 +141,21 @@
     Whiskers are 95% confidence intervals over the test subjects.],
 ) <fig:offset>
 ]
+
+//   #sweep-limit-acc-figure, #sweep-limit-gyro-figure   (<fig:sweep-limit-acc>, <fig:sweep-limit-gyro>: the same sweep with the
+//                                                        perturbed signal limited to the sensor range; compare_sweeps.py)
+#let sweep-limit-acc-figure = [
+#figure(
+  image("figures/sweep_limit_acc.pdf", width: 100%),
+  caption: [Noise-scale sweep with the perturbed signal limited to the sensor range (±2 g), accelerometer. Same layout, noise and
+    averaging as @fig:sweep-acc: each line averages β = ±0.6, ±0.8 and ±1.],
+) <fig:sweep-limit-acc>
+]
+
+#let sweep-limit-gyro-figure = [
+#figure(
+  image("figures/sweep_limit_gyro.pdf", width: 100%),
+  caption: [Noise-scale sweep with the perturbed signal limited to the sensor range (±10 rad/s), gyroscope. Same layout, noise and
+    averaging as @fig:sweep-gyro: each line averages β = ±0.6, ±0.8 and ±1.],
+) <fig:sweep-limit-gyro>
+]

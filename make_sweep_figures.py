@@ -43,7 +43,7 @@ def summary(d):
     return out.reset_index()
 
 
-def figure(t, sensor):
+def figure(t, sensor, note="", name="sweep"):
     fig, ax = plt.subplots(4, 4, figsize=(6.6, 7.0), sharex=True, sharey=True, layout="constrained")
     for i, (_, arch) in enumerate(MODELS):
         for r, col in enumerate(["asr", "collapse_share"]):
@@ -62,9 +62,9 @@ def figure(t, sensor):
     ax[0, 0].minorticks_off()
     fig.supxlabel("Noise scale k (γ = k · σ of the clean channel)", fontsize=8, color=INK)
     fig.legend(*ax[0, 0].get_legend_handles_labels(), loc="outside upper center", ncol=7, frameon=False, fontsize=7,
-               handlelength=1.3, columnspacing=1.0, title=SENSORS[sensor]["name"] + " (mean over β = ±0.6, ±0.8, ±1)", title_fontsize=8.5)
+               handlelength=1.3, columnspacing=1.0, title=SENSORS[sensor]["name"] + " (mean over β = ±0.6, ±0.8, ±1)" + note, title_fontsize=8.5)
     for e in ("pdf", "png"):
-        fig.savefig(f"{FIG}/sweep_{sensor}.{e}", dpi=300)
+        fig.savefig(f"{FIG}/{name}_{sensor}.{e}", dpi=300)
 
 
 if __name__ == "__main__":
