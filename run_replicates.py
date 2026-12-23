@@ -12,6 +12,7 @@ positions and underlying random numbers (paired comparisons), exactly as in pert
     sbatch run_replicates.sh                           # pilot: 16 configs, seeds 0-9 (one array task per seed)
     sbatch --array=0-119 run_replicates.sh --grid full --by-channels
                                                        # full grid, seeds 0-9: task = 10 * channel set + seed
+    sbatch run_replicates.sh --grid beta0              # beta = 0 at alpha < 2 (72 configs), seeds 0-9
     python run_replicates.py --seed 0 --filter '^acc_X__a1_b1_' --jobs 1      # quick test
 
 Writes to output/replicates/<grid>/ :
@@ -54,6 +55,9 @@ PILOT_POINTS = [(2.0, 0.0), (1.0, -1.0), (1.0, 1.0), (0.5, 1.0)]
 
 
 def select(grid):
+    if grid == "beta0":        # symmetric noise, not in the full grid; same seeds -> paired with its draws
+        pdt.GRID["beta"] = [0.0]
+        return [j for j in pdt.build_grid() if j[2]["alpha"] < 2]
     jobs = pdt.build_grid()
     if grid == "pilot":
         jobs = [(s, a, p) for s, a, p in jobs
@@ -91,7 +95,7 @@ def provenance(args, jobs):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)), help="replicate")
-    ap.add_argument("--grid", choices=["pilot", "full"], default="pilot")
+    ap.add_argument("--grid", choices=["pilot", "full", "beta0"], default="pilot")
     ap.add_argument("--filter", default=None, help="regex on config_id")
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     ap.add_argument("--out", default=None, help=f"default: {OUT}/<grid>")
