@@ -16,6 +16,9 @@ by model and sensor (4 x 4 panels; hue = sensor, shade = the other parameter; me
         the same with both sensors overlaid in one panel per model: param_{axes,beta}_by_model_overlay.pdf
         texts/figures/param_beta_by_model_zoom.pdf   as param_beta_by_model, first row cut to 70-100%
         texts/figures/param_beta_acc_zoom.pdf     its first row (accelerometer) with the y axis cut to 70-90%
+        texts/figures/param_beta_acc_zoom_trees.pdf   the same for random forest and XGBoost, cut to 30-65%
+        texts/figures/param_beta_zoom_trees.pdf   both sensors for random forest and XGBoost, one cut y axis per sensor
+        texts/figures/param_axes_zoom_trees.pdf   the same with x = α, one line per β (zoom of param_axes_by_model)
 (+ a .png preview of each). Source: output/replicates/full (replicates.py): mean over 10 perturbation draws,
 shaded band (param_axes_by_model, param_beta_by_model: whisker) = 95% confidence interval of that mean.
 
@@ -38,6 +41,7 @@ from make_scale_figures import INK, INK2, MODELS, NICE, SENSORS, style
 
 FIG = "texts/figures"
 ALPHAS = [2.0, 1.75, 1.5, 1.25, 1.0, 0.75, 0.5]
+TREES = [m for m in MODELS if NICE[m[1]] in ("Random forest", "XGBoost")]
 BETAS = [-1.0, -0.8, -0.6, 0.6, 0.8, 1.0]
 
 ALPHA_COL = dict(zip(ALPHAS, ["#8c8c8c", "#84b9f3", "#519ced", "#257de0", "#1d6ac6", "#1757ac", "#0e3d7e"]))
@@ -223,10 +227,11 @@ def by_model_sensor(d, x, overlay=False, zoom=None):
     plt.close(fig)
 
 
-def beta_acc_zoom(d, lo=70, hi=90):
-    """First row of param_beta_by_model (accelerometer; the four most affected models) with a cut y axis."""
-    fig, axes = plt.subplots(1, 4, figsize=(6.3, 3.3), sharex=True, sharey=True)
-    for ax, (fam, a) in zip(axes, MODELS[:4]):
+def beta_acc_zoom(d, models=MODELS[:4], lo=70, hi=90, name="param_beta_acc_zoom"):
+    """Accelerometer panels of param_beta_by_model for some models (default: the four most affected ones, its
+    first row) with the y axis cut to lo-hi."""
+    fig, axes = plt.subplots(1, len(models), figsize=(6.3, 3.3), sharex=True, sharey=True)
+    for ax, (fam, a) in zip(axes, models):
         style(ax)
         t = rp.mean_ci(d[(d["family"] == fam) & (d["arch"] == a) & (d["sensor"] == "acc")], ["alpha", "beta"])
         assert t["lo"].min() >= lo and t["hi"].max() <= hi, "data outside the cut axis"
@@ -245,8 +250,55 @@ def beta_acc_zoom(d, lo=70, hi=90):
                           label=f"α = {v:g}" + (" (Gaussian)" if v == 2 else "")) for v in ALPHAS]
     fig.legend(handles=handles, title="One line per α", title_fontsize=7, loc="outside lower center", ncol=4,
                fontsize=7, frameon=False)
-    fig.savefig(os.path.join(FIG, "param_beta_acc_zoom.pdf"))
-    fig.savefig(os.path.join(FIG, "param_beta_acc_zoom.png"), dpi=300)
+    fig.savefig(os.path.join(FIG, f"{name}.pdf"))
+    fig.savefig(os.path.join(FIG, f"{name}.png"), dpi=300)
+    plt.close(fig)
+
+
+def zoom_trees(d, x, limits={"acc": (30, 65, 5), "gyro": (3, 9, 1)}):
+    """Random forest and XGBoost panels of param_axes_by_model (x = "alpha", one line per β) or param_beta_by_model
+    (x = "beta", one line per α), both sensors, y axis cut per sensor to limits = (lo, hi, tick step). The two rows
+    have different scales."""
+    other, values = ("beta", BETAS) if x == "alpha" else ("alpha", ALPHAS)
+    fig, axes = plt.subplots(2, 2, figsize=(6.3, 5.2), sharex=True, sharey="row")
+    for j, (fam, a) in enumerate(TREES):
+        t = rp.mean_ci(d[(d["family"] == fam) & (d["arch"] == a)], ["sensor", other, x])
+        for k, s in enumerate(SENSORS):
+            ax, (lo, hi, step) = axes[k, j], limits[s]
+            assert t.loc[s, "lo"].min() >= lo and t.loc[s, "hi"].max() <= hi, "data outside the cut axis"
+            style(ax)
+            for v in values:
+                y, ln = t.loc[s, v], line_style(s, other, v)
+                if x == "alpha":
+                    y = y.reindex(ALPHAS)
+                    whisker_line(ax, y.index, y, **ln)
+                else:
+                    for side in (y[y.index < 0], y[y.index > 0]):
+                        whisker_line(ax, [beta_x(b) for b in side.index], side, **ln)
+            if x == "alpha":
+                ax.set_xlim(2.08, 0.42)
+                ax.set_xticks([2, 1.5, 1, 0.5])
+            else:
+                beta_axis(ax, sparse_ticks=True)
+                ax.texts[-1].set_y(lo + 0.97 * (hi - lo))            # "not tested" label, inside the cut axis
+            ax.set_ylim(lo, hi)
+            ax.set_yticks(range(lo, hi + 1, step))
+            if k == 0:
+                ax.set_title(NICE[a], fontsize=8, color=INK)
+            else:
+                ax.set_xlabel("α (heavier tails →)" if x == "alpha" else "β (skewness)", fontsize=7.5, color=INK)
+            if j == 0:
+                ax.set_ylabel(f"{SENSORS[s]['name']}\nASR, hit windows (%), axis {lo}–{hi}%", fontsize=7, color=INK)
+    order = [-0.6, 0.6, -0.8, 0.8, -1.0, 1.0] if other == "beta" else ALPHAS     # legend fills column by column
+    sym = "β" if other == "beta" else "α"
+    handles = [tuple(plt.Line2D([], [], **line_style(s, other, v)) for s in SENSORS) for v in order]
+    labels = [f"{sym} = {v:g}".replace("-", "−") + (" (Gaussian)" if other == "alpha" and v == 2 else "") for v in order]
+    fig.legend(handles, labels, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.4)},
+               title=f"One line per {sym} (blue: accelerometer, orange: gyroscope)", title_fontsize=7,
+               loc="outside lower center", ncol=3 if other == "beta" else 4, fontsize=7, frameon=False, columnspacing=1.6, handlelength=5)
+    name = "param_axes_zoom_trees" if x == "alpha" else "param_beta_zoom_trees"
+    fig.savefig(os.path.join(FIG, f"{name}.pdf"))
+    fig.savefig(os.path.join(FIG, f"{name}.png"), dpi=300)
     plt.close(fig)
 
 
@@ -261,6 +313,9 @@ def main():
     by_model_sensor(d, "alpha", overlay=True)
     by_model_sensor(d, "beta", overlay=True)
     beta_acc_zoom(d)
+    beta_acc_zoom(d, TREES, lo=30, hi=65, name="param_beta_acc_zoom_trees")
+    zoom_trees(d, "alpha")
+    zoom_trees(d, "beta")
     by_model_sensor(d, "beta", zoom=(70, 100))
     print(f"-> {FIG}/param_{{alpha,beta}}_by_{{sensor,model}}.pdf, param_axes_by_model.pdf (+ .png)")
 
