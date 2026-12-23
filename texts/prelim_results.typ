@@ -2,24 +2,22 @@
 #import "experiment_tables.typ": perturbation-table, hyperparam-table
 #import "scale_tables.typ": clean-scale-table, noise-scale-table, asr-sensor-table, burst-figure, asr-sensor-figure
 #import "asr_table.typ": asr-table
-#import "param_figures.typ": alpha-sensor-figure, beta-sensor-figure, alpha-model-figure, beta-model-figure, axes-model-figure
+#import "param_figures.typ": alpha-sensor-figure, beta-sensor-figure, beta-model-figure, axes-model-figure, alpha-trees-figure, alpha-acc-figure, beta-trees-figure, beta-acc-figure, beta-symmetry-figure
 
 
 
 == Preliminary Results
 === _Blind perturbations to UCI smartphone recognition dataset_
 
-This is a first step towards documenting and understanding the potential of $alpha$-stable noise in adversarial attacks. In the following, we will go through models used, their initial performance, how the attacks were made, and what the results were. 
-
 === Dataset
 
-The main dataset for this approach is the UCI smartphone activity dataset. In terms of basic statistics for the dataset, we can report that there were 30 volunteers, aged 19-48, who were recorded doing certain activities, such as walking, sitting, standing, and so on. The sensors present come from a Samsung Galaxy S II smartphone. The main objective is to use accelerometer and gyroscope data (3 axes each) to classify the activity. As volunteers perform a variety of actions during a recording session, the data is divided into "windows," which are each 2.56s long, giving us 128 samples. Windows share a 50% overlap.
+UCI smartphone activity dataset: 30 volunteers, aged 19-48, recorded doing certain activities, such as walking, sitting, standing, etc. The sensors present come from a Samsung Galaxy S II smartphone. The main objective is to use accelerometer and gyroscope data (3 axes each) to classify the activity. As volunteers perform a variety of actions during a recording session, the data is divided into "windows," which are each 2.56s long, giving us 128 samples. Windows share a 50% overlap.
 
 In total, there are 10,929 windows, which amounts to an average of 364 per subject, though with a range of [295, 434]. The official, author-given split is:
 
 #split-table
 
-The classes for classification can be seen in @tab:classes. Clearly, postural transitions represented a very small (5%) share of observations, so classifying them is expected to be difficult for models. This will be reflected especially in metrics that balance recall with precision, such as F1.
+The classes for classification can be seen in @tab:classes. 
 
 #classes-table
 
@@ -31,11 +29,11 @@ We trained on what the authors themselves partitioned as training data and we no
 
 #include "clean_test_table.typ"
 
-Interestingly, most classical ML models performed better than the neural networks, irrespective of the metric used. This could be due to the relatively low number of observations and the richness of the feature table the authors put together. We can see that an MLP trained solely on those features has similar performance to the rest of the classical ML models. As possible extensions we could try the new class of tabular foundation models on this data to see how they perform as well.
+Interestingly, most classical ML models performed better than the neural networks. This could be due to the relatively low number of observations and the richness of the feature table the authors put together. 
 
 == Perturbations
 
-Following training, we proceeded to perturb the raw data of the test set with $alpha$-stable noise#footnote("As this is an internal report I won't go into the details of the distribution."). We were interested in behaviour along two of the four parameters: tail heaviness $alpha$ and skewness $beta$. The other two parameters, scale $gamma$ and location $mu$ were held fixed at 1 and 0, respectively. At this early stage we crudely varied $alpha$ and $beta$ around a grid. $alpha$ decreased from 2 to 0.5 in steps of 0.25, while $beta in {-1, -0.8, -0.6, 0.6, 0.8, 1}$. The only exception is when $alpha = 2$, where $beta = 0$ because $beta$ has no effect on the distribution at that $alpha$ value. If we want to explore the space better, we could use Gaussian Processes to find the parameters that generated maximum damage.
+Following training, we proceeded to perturb the raw data of the test set with $alpha$-stable noise. We were interested in behaviour along two of the four parameters: tail heaviness $alpha$ and skewness $beta$. The other two parameters, scale $gamma$ and location $mu$ were held fixed at 1 and 0, respectively. $alpha$ decreased from 2 to 0.5 in steps of 0.25, while $beta in {-1, -0.8, -0.6, 0.6, 0.8, 1}$. 
 
 Another feature of our exploration is that we included an option to perturb not only one axis of a sensor, but also combinations. For example, we can perturb only the X-axis of the accelerometer, or X and Y, or X and Z. For now, the perturbations were confined to pairs within the same instrument. This could be modified to include all three axes of any sensor, or attacks _across_ sensors.
 
@@ -49,8 +47,7 @@ A summary of the results can be inspected in @tab:asr, where we average over all
 
 It is evident in @tab:asr that neural models trained on raw data, albeit worse in the initial clean test set, seem to be more robust to perturbations on average than any of the tabular models, although the margin over tree-based models is small. The handcrafted features, perhaps due to perturbations of large magnitudes, can't seem to compensate when facing the perturbations. Interestingly, an MLP trained on tabular features suffered just as much from the perturbations as the SVMs and logistic regression, suggesting that the features are a big part of the problem.
 
-In fact, tree-based models seemed to be surprisingly robust to perturbations. Although not quite as resistant as sequence models like CNNs and GRUs, they were much less susceptible to perturbations than SVMs, logistic models, or even the MLP trained on tabular features. It remains unclear why such models, trained on the exact same features, performed so much better. 
-
+In fact, tree-based models seemed to be surprisingly robust to perturbations. Although not quite as resistant as sequence models like CNNs and GRUs, they were much less susceptible to perturbations than SVMs, logistic models, or even the MLP trained on tabular features. 
 
 For a more detailed analysis of the models to each of the $alpha$ and $beta$ parameters, we produced @fig:axes-model[Figures] @fig:beta-model[and]. Since ASR is the percentage of hit windows where the models were fooled, we can treat it as a function $"ASR"(alpha, beta)$. Each line fixes one parameter and varies the other.
 
@@ -59,10 +56,30 @@ As expected, the $alpha$ parameter was a big determinant of attack success. Acro
 
 #axes-model-figure
 
+@fig:alpha-trees zooms in on the tree-based models, whose curves are hard to read on the full axis. When the accelerometer is attacked, $alpha$ matters for them too: at $beta = 1$, going from $alpha = 2$ to $alpha = 0.5$ raises ASR from 43% to 61% for the random forest and from 33% to 52% for XGBoost. With gyroscope attacks the trend is the same but very small, with ASR rising from 4.5% to about 6% and from 5.5% to 7.4%, respectively.
+
+#alpha-trees-figure
+
+@fig:alpha-acc zooms in on the four models most affected by accelerometer attacks. Their ASR is already high with Gaussian noise, but it still grows as the tails get heavier. Averaged over $beta$, going from $alpha = 2$ to $alpha = 0.5$ raises ASR from 72% to 85% for the linear SVM, from 78% to 84% for the feature MLP, and from 79% to 85% for logistic regression. The RBF SVM starts the highest, at 85%, and gains only about 1 percentage point.
+
+#alpha-acc-figure
+
 Similar to the behaviour documented for $alpha$, more extreme $beta$ values --- that is, more skewness --- also contributed to larger degradations in performance, though $alpha$ seems to be the most relevant parameter. Going from $|beta| = 0.6$ to $|beta| = 1$ raises ASR by at most 5 percentage points when averaged over $alpha < 2$, but the rise reaches about 11 points for the CNN at $alpha = 0.5$ when the gyroscope is attacked. There seems to be a small asymmetry in the effect of $beta$, with $beta > 0$ having a slightly larger effect on random forests, XGBoost, and the CNN when the accelerometer is attacked (4 to 6 percentage points, again averaged over $alpha < 2$). For GRUs the direction depends on the sensor: $beta > 0$ is more harmful on the accelerometer, but $beta < 0$ is on the gyroscope. These differences had the same sign in all 10 repetitions. The effect doesn't seem clear for any of the other tabular models.
 
 
 #beta-model-figure
+
+The effect of $beta$ on the tree-based models is easier to see in @fig:beta-trees. For accelerometer attacks at $alpha = 0.5$, the random forest reaches 61% ASR at $beta = 1$ but only 52% at $beta = -1$; for XGBoost the values are 52% and 46%. For gyroscope attacks the two sides are nearly identical.
+
+#beta-trees-figure
+
+@fig:beta-acc does the same for the four models most affected by accelerometer attacks. Here the curves are close to symmetric in $beta$. The RBF SVM barely reacts to either parameter, staying between 85% and 87% ASR throughout, while the linear SVM depends the most on $alpha$, going from 72% with Gaussian noise to 84--85% at $alpha = 0.5$.
+
+#beta-acc-figure
+
+To check the symmetry in $beta$ directly, @fig:beta-symmetry shows the ASR at $+|beta|$ minus the ASR at $-|beta|$. For the RBF SVM, logistic regression, and the feature MLP the difference stays within 1 percentage point of zero for both sensors, so the sign of $beta$ makes practically no difference. The linear SVM deviates slightly, by less than 2 points. The other four models are clearly asymmetric when the accelerometer is attacked: positive $beta$ is more harmful at every $alpha < 2$, by up to 11 points for the CNN, 9 to 10 for the random forest, and 6 to 7 for XGBoost and the GRU. On the gyroscope, the tree-based models are symmetric, while the CNN and especially the GRU are more vulnerable to negative $beta$, by up to 4 and 10 points, respectively. The gap generally widens with $|beta|$ and with heavier tails, although on the accelerometer it stops growing, or shrinks, at the smallest $alpha$ values.
+
+#beta-symmetry-figure
 
 Perhaps the most striking finding is that models reliant on tabular features saw dramatic decreases in performance (85% ASR for RBF SVM when the accelerometer is attacked) even with Gaussian noise. This pattern is present especially when the accelerometer was attacked, as opposed to the gyroscope. Initially, this was puzzling, so we wanted to dig into the phenomenon a little. We suspect that the main culprit is the scale ($gamma$) parameter, though we have not yet tested other values. Throughout all of our tests we kept it at 1, and we never set the scale to be in a reasonable range for what the sensors capture. This is displayed in @tab:noise-scale and @fig:burst, where we see the magnitude of the sampled noise and plot how many of these observations were beyond the sensor range. Even with Gaussian noise, setting $gamma = 1$ and foregoing clipping means that a whopping 24% of perturbed accelerometer samples are taken to a space that where observed recordings saturate. At a Cauchy-like distribution, where $alpha = 1$, the same figure is almost 40%. For the gyroscope, the figures were much more realistic, which is why the models see lower success rate there.
 
