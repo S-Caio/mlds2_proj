@@ -1,0 +1,15 @@
+group,setting,value
+Noise,Noise distribution,"α-stable, Nolan S0 parameterisation, location 0"
+Noise,Stability α,"0.5, 0.75, 1, 1.25, 1.5, 1.75, 2 (2 = Gaussian)"
+Noise,Skewness β,"−1, −0.8, −0.6, 0.6, 0.8, 1 (no effect at α = 2)"
+Noise,Scale γ,"1 in raw sensor units (g, rad/s); no std scaling, no clipping"
+Bursts,Burst length,25 samples (0.5 s)
+Bursts,Bursts per recording,"20, non-overlapping, uniform within labelled segments"
+Bursts,Bursts per draw,380 (19 test recordings)
+Bursts,Perturbation draws,"10, each with new burst positions and new noise values; within a draw, all α and β share the same positions and random numbers (paired comparisons)"
+Target,Channels,"6 single axes (accelerometer or gyroscope X, Y, Z) and 6 same-sensor pairs (XY, XZ, YZ)"
+Target,Noise per channel,"S0(α, β; γ, 0) for every channel, drawn i.i.d. per sample (white in time) and independently across channels (separate random streams); a pair shares only the burst timing"
+Target,Perturbed data,"raw signals of the 9 test subjects, before filtering and feature extraction"
+Target,Configurations,"(6 α × 6 β + Gaussian) × 12 channel sets = 444, each run on all 10 draws"
+Evaluation,Windows hit,"depends on the burst positions, so it varies between draws: 699–735 of 3,162 (22.1–23.2%) for the 561-feature models, 698–740 of 3,162 (22.1–23.4%) for the raw-window networks (feature windows start one sample earlier); identical for every configuration of a draw"
+Evaluation,Models,"NN (raw windows): 1D CNN, GRU; tabular (561 features): Logistic regression, Feature MLP, Random forest, Linear SVM, RBF SVM, XGBoost (clean-trained, official split, 3 seeds)"

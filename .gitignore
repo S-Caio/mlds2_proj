@@ -2,3 +2,8 @@ feature_comparison.csv
 har_features_scaled.csv
 har_features.csv
 perturbed_data/
+
+# generated pipeline outputs (regenerate with process_data_fixed.py / check_pipeline.py);
+# the fidelity figures are kept in git on purpose
+output/*
+!output/figures_fidelity/

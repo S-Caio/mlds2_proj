@@ -1,0 +1,3 @@
+sensor,unit,clean_sd,hf_sd,range,noise_over_sd,noise_over_hf
+Accelerometer,g,0.38,0.025,±2,2.7,40
+Gyroscope,rad/s,0.46,0.071,±10,2.2,14

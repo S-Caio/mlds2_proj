@@ -102,8 +102,11 @@ dependencies:
       - patsy==1.0.3
       - pillow==13.0.0
       - plotnine==0.15.9
+      - scikit-learn==1.10.0
       - pyparsing==3.3.3
       - statsmodels==0.15.0
       - tabulate==0.10.0
+      - torch==2.15.0  # CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - wrapt==2.6.0.dev1
+      - xgboost==3.4.1
 prefix: /d/hpc/home/cs67685/miniconda3/envs/ml_ds_proj

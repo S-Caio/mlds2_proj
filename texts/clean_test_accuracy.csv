@@ -1,0 +1,9 @@
+family,model,arch,test_acc_pct,test_acc_sd_pct,test_macro_f1_pct,test_macro_f1_sd_pct,n_seeds,cv_acc_pct,cv_acc_sd_pct,cv_macro_f1_pct,cv_macro_f1_sd_pct,n_folds
+Tabular (561 features),Logistic regression,logreg,94.22,0.20,86.83,0.36,3,93.10,3.23,84.36,4.48,5
+Tabular (561 features),Feature MLP,mlp,93.31,0.61,85.52,0.75,3,92.90,3.02,85.08,3.64,5
+Tabular (561 features),Random forest,rf,90.64,0.28,82.69,0.54,3,91.02,2.59,82.28,3.91,5
+Tabular (561 features),Linear SVM,svm_linear,94.62,0.00,87.57,0.00,3,93.09,3.55,83.62,5.42,5
+Tabular (561 features),RBF SVM,svm_rbf,94.09,0.00,85.35,0.00,3,92.99,3.74,85.62,4.64,5
+Tabular (561 features),XGBoost,xgb,92.63,0.27,85.94,0.79,3,92.95,3.00,85.43,4.51,5
+Neural (raw windows),1D CNN,cnn,90.86,1.43,78.78,1.97,3,92.81,4.10,84.85,6.22,5
+Neural (raw windows),GRU,gru,88.89,0.92,76.90,2.55,3,88.53,5.79,73.16,8.30,5

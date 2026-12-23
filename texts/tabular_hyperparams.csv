@@ -1,0 +1,7 @@
+model,arch,searched,fixed,selected
+Logistic regression,logreg,"C ∈ {0.1, 1, 10}","multinomial, max. 5,000 iterations",1 / 1 / 0.1
+Random forest,rf,"max features ∈ {sqrt, 0.1}",500 trees,0.1 / 0.1 / 0.1
+Linear SVM,svm_linear,"C ∈ {0.0001, 0.0003, 0.001, 0.003, 0.01, 0.1, 1}","max. 20,000 iterations",0.01 / 0.01 / 0.01
+RBF SVM,svm_rbf,"C ∈ {1, 10, 100, 300, 1000, 3000, 10000}","RBF kernel, γ = scale",10 / 10 / 10
+XGBoost,xgb,"max depth ∈ {4, 6}; learning rate ∈ {0.1, 0.05}","≤ 2,000 trees, early stopping (50 rounds), subsample 0.8, column sample 0.5","4, 0.05 / 6, 0.05 / 4, 0.05"
+Feature MLP,mlp,"hidden layers ∈ {(256), (256, 128)}; L2 α ∈ {0.0001, 0.01}","ReLU, Adam, early stopping (20 epochs)","(256), 0.01 / (256, 128), 0.0001 / (256, 128), 0.0001"
