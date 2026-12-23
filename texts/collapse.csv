@@ -1,0 +1,33 @@
+model,sensor,alpha,asr,share,wrong_class,ceiling,at_ceiling
+RBF SVM,acc,2.0,84,100,downstairs,87,1
+RBF SVM,acc,0.5,86,100,downstairs,87,1
+RBF SVM,gyro,2.0,31,74,downstairs,87,0
+RBF SVM,gyro,0.5,83,99,downstairs,87,0
+Logistic regression,acc,2.0,77,65,downstairs,87,0
+Logistic regression,acc,0.5,85,59,downstairs,87,1
+Logistic regression,gyro,2.0,17,75,standing,82,0
+Logistic regression,gyro,0.5,74,66,standing,82,0
+Feature MLP,acc,2.0,75,65,downstairs,87,0
+Feature MLP,acc,0.5,84,57,downstairs,87,0
+Feature MLP,gyro,2.0,15,49,standing,81,0
+Feature MLP,gyro,0.5,76,40,downstairs,87,0
+Linear SVM,acc,2.0,67,69,downstairs,86,0
+Linear SVM,acc,0.5,85,34,downstairs,86,1
+Linear SVM,gyro,2.0,11,59,standing,82,0
+Linear SVM,gyro,0.5,74,39,upstairs,86,0
+Random forest,acc,2.0,35,88,downstairs,88,0
+Random forest,acc,0.5,52,77,downstairs,88,0
+Random forest,gyro,2.0,3,69,standing,83,0
+Random forest,gyro,0.5,4,55,standing,83,0
+XGBoost,acc,2.0,21,86,downstairs,87,0
+XGBoost,acc,0.5,38,79,downstairs,87,0
+XGBoost,gyro,2.0,4,72,standing,82,0
+XGBoost,gyro,0.5,5,60,standing,82,0
+1D CNN,acc,2.0,4,39,upstairs,85,0
+1D CNN,acc,0.5,59,90,downstairs,85,0
+1D CNN,gyro,2.0,2,24,standing,82,0
+1D CNN,gyro,0.5,45,67,downstairs,85,0
+GRU,acc,2.0,5,33,downstairs,86,0
+GRU,acc,0.5,19,35,downstairs,86,0
+GRU,gyro,2.0,7,57,walking,84,0
+GRU,gyro,0.5,24,40,walking,84,0

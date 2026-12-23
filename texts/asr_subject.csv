@@ -1,0 +1,9 @@
+model,family,asr,lo,hi,seed_sd
+Logistic regression,Tabular (561 features),61.4,60.7,62.1,1.3
+Feature MLP,Tabular (561 features),60.7,59.8,61.5,0.4
+Random forest,Tabular (561 features),26.5,25.0,28.1,0.2
+Linear SVM,Tabular (561 features),57.3,56.3,58.3,0.0
+RBF SVM,Tabular (561 features),74.6,73.2,76.2,0.0
+XGBoost,Tabular (561 features),22.8,20.9,24.9,0.7
+1D CNN,Neural (raw windows),17.5,16.5,18.7,0.5
+GRU,Neural (raw windows),14.0,12.7,15.6,3.9

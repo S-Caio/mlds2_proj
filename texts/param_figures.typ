@@ -100,3 +100,44 @@
     Points are shifted slightly along the α axis to separate the whiskers.],
 ) <fig:beta-symmetry>
 ]
+
+// Noise-scale sweep (make_sweep_figures.py, from scale_sweep.py) and per-axis β effect (make_subject_tables.py)
+//   #sweep-acc-figure, #sweep-gyro-figure   (<fig:sweep-acc>, <fig:sweep-gyro>: ASR and collapse share vs k, lines per α)
+//   #beta-axis-figure                       (<fig:beta-axis>: ASR(β > 0) − ASR(β < 0) for each single axis)
+
+#let sweep-acc-figure = [
+#figure(
+  image("figures/sweep_acc.pdf", width: 100%),
+  caption: [Noise-scale sweep, accelerometer: attack success rate on hit windows, and share of the errors that go to the
+    most common wrong class, against the noise scale k (γ = k · σ of the clean channel). One line per α; each averages
+    β = ±0.6, ±0.8 and ±1 (at α = 2, β has no effect). β = 0 was also run but is not included. Dashed: ceiling, the ASR of a model that
+    assigns every window to its most common wrong class. Mean over the three single axes, 3 perturbation draws and 3 seeds.
+    Shares based on few errors (small k) are noisy; those with fewer than 100 errors are left out.],
+) <fig:sweep-acc>
+]
+
+#let sweep-gyro-figure = [
+#figure(
+  image("figures/sweep_gyro.pdf", width: 100%),
+  caption: [Noise-scale sweep, gyroscope. Same layout and averaging as @fig:sweep-acc: each line averages
+    β = ±0.6, ±0.8 and ±1.],
+) <fig:sweep-gyro>
+]
+
+#let beta-axis-figure = [
+#figure(
+  image("figures/beta_by_axis.pdf", width: 100%),
+  caption: [Effect of the sign of β for each single axis (γ = 1): ASR at positive β minus ASR at negative β, averaged over
+    |β| = 0.6, 0.8 and 1 and α < 2. Whiskers are 95% confidence intervals over the test subjects.],
+) <fig:beta-axis>
+]
+
+//   #offset-figure   (<fig:offset>: β = +1 minus β = −1 with full noise, spikes only, offset only; make_variant_results.py)
+#let offset-figure = [
+#figure(
+  image("figures/offset_spikes.pdf", width: 100%),
+  caption: [Why the sign of β matters: ASR at β = +1 minus ASR at β = −1 for accelerometer bursts (γ = 1, mean over α = 1.5, 1 and
+    0.75). _Offset only_: every sample of a burst is replaced by the median noise of that burst. _Spikes only_: that median is subtracted.
+    Whiskers are 95% confidence intervals over the test subjects.],
+) <fig:offset>
+]

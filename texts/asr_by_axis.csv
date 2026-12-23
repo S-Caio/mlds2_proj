@@ -1,0 +1,49 @@
+model,sensor,axes,est,lo,hi
+RBF SVM,acc,X,84.5,82.7,86.8
+RBF SVM,acc,Y,85.2,83.4,87.4
+RBF SVM,acc,Z,85.7,83.9,87.8
+RBF SVM,gyro,X,53.8,53.0,54.8
+RBF SVM,gyro,Y,41.9,39.9,43.8
+RBF SVM,gyro,Z,68.0,66.4,69.6
+Logistic regression,acc,X,81.8,80.5,83.3
+Logistic regression,acc,Y,76.9,75.1,78.6
+Logistic regression,acc,Z,82.1,80.6,83.7
+Logistic regression,gyro,X,39.4,38.1,40.6
+Logistic regression,gyro,Y,28.5,25.8,31.7
+Logistic regression,gyro,Z,38.4,36.2,41.1
+Feature MLP,acc,X,80.3,78.8,81.9
+Feature MLP,acc,Y,75.2,73.7,76.6
+Feature MLP,acc,Z,80.4,78.5,82.3
+Feature MLP,gyro,X,37.3,36.0,38.4
+Feature MLP,gyro,Y,29.7,26.5,33.1
+Feature MLP,gyro,Z,37.3,35.2,39.3
+Linear SVM,acc,X,79.5,78.2,80.9
+Linear SVM,acc,Y,66.5,63.9,69.3
+Linear SVM,acc,Z,78.1,77.2,79.2
+Linear SVM,gyro,X,36.7,35.5,37.9
+Linear SVM,gyro,Y,25.4,22.2,29.0
+Linear SVM,gyro,Z,31.5,29.3,34.2
+Random forest,acc,X,66.2,63.3,69.6
+Random forest,acc,Y,24.7,20.3,29.4
+Random forest,acc,Z,27.8,21.9,34.0
+Random forest,gyro,X,8.0,5.4,10.7
+Random forest,gyro,Y,1.1,0.4,2.0
+Random forest,gyro,Z,1.6,0.6,2.8
+XGBoost,acc,X,58.7,56.6,60.7
+XGBoost,acc,Y,11.4,7.2,15.5
+XGBoost,acc,Z,9.9,4.2,15.9
+XGBoost,gyro,X,9.7,6.7,12.7
+XGBoost,gyro,Y,1.4,0.6,2.7
+XGBoost,gyro,Z,2.0,0.7,4.3
+1D CNN,acc,X,23.0,21.6,24.5
+1D CNN,acc,Y,14.7,13.7,15.7
+1D CNN,acc,Z,14.5,13.4,15.7
+1D CNN,gyro,X,9.4,8.2,10.6
+1D CNN,gyro,Y,9.3,7.9,10.9
+1D CNN,gyro,Z,11.4,10.7,12.2
+GRU,acc,X,17.7,16.5,19.0
+GRU,acc,Y,6.0,4.5,7.8
+GRU,acc,Z,2.5,1.4,3.9
+GRU,gyro,X,8.2,6.5,10.2
+GRU,gyro,Y,10.4,9.1,12.3
+GRU,gyro,Z,19.0,16.9,21.4
