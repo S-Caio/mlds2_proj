@@ -10,7 +10,8 @@ Writes
     texts/dataset_split.csv        subjects and windows in the official split (fit / validation / test).
     texts/dataset_classes.csv      windows per activity, overall and in the official train / test subjects.
     texts/perturbation_grid.csv    the burst / noise settings that were actually generated and evaluated
-                                   (perturbed_data/caio/manifest.csv for the fixed settings, output/replicates/full).
+                                   (perturbed_data/caio/manifest.csv for the fixed settings, output/replicates/full;
+                                   β = 0 was run separately: output/replicates/beta0).
     texts/tabular_hyperparams.csv  grid searched per tabular model (train_tabular.grid) and the value chosen
                                    on the validation subjects, official split, seeds 0..2.
     texts/asr_summary.csv          attack success rate per model on hit windows: mean over 10 perturbation draws
@@ -118,7 +119,7 @@ def perturbation():
     rows = [
         ("Noise", "Noise distribution", "α-stable, Nolan S0 parameterisation, location 0"),
         ("Noise", "Stability α", f"{fmt_vals(m['alpha'].unique())} (2 = Gaussian)"),
-        ("Noise", "Skewness β", fmt_vals(m["beta"].unique()) + " (no effect at α = 2)"),
+        ("Noise", "Skewness β", fmt_vals([*m["beta"].unique(), 0]) + " (no effect at α = 2)"),
         ("Noise", "Scale γ", f"{one('scale'):g} in raw sensor units (g, rad/s); no std scaling, no clipping"),
         ("Bursts", "Burst length", f"{one('burst_len')} samples ({one('burst_len') / 50:g} s)"),
         ("Bursts", "Bursts per recording", f"{one('n_bursts')}, non-overlapping, uniform within labelled segments"),
@@ -133,8 +134,8 @@ def perturbation():
          "across channels (separate random streams); a pair shares only the burst timing"),
         ("Target", "Perturbed data", f"raw signals of the {len(users)} test subjects, before filtering "
                                      "and feature extraction"),
-        ("Target", "Configurations", f"({m['alpha'].nunique() - 1} α × {m['beta'].nunique()} β + Gaussian) × "
-                                     f"{m['channels'].nunique()} channel sets = {rp.N_CONFIGS}, each run on all "
+        ("Target", "Configurations", f"({m['alpha'].nunique() - 1} α × {m['beta'].nunique() + 1} β + Gaussian) × "
+                                     f"{m['channels'].nunique()} channel sets = {rp.N_CONFIGS + rp.N_CONFIGS_BETA0}, each run on all "
                                      f"{rp.N_DRAWS} draws"),
         ("Evaluation", "Windows hit", hit_text()),
         ("Evaluation", "Models", "; ".join(f"{fam}: {', '.join(name(a) for a in archs)}"

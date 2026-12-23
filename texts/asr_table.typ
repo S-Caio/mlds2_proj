@@ -24,7 +24,7 @@
   ),
   caption: [Attack success rate (ASR) on hit windows, i.e. test windows that overlap at least one burst:
     among those a model classifies correctly on clean input, the share it misclassifies after the
-    perturbation. Averaged over all configurations, with equal weight for every α. The 95% confidence
+    perturbation. Averaged over all configurations with β ≠ 0 and the Gaussian ones, with equal weight for every α. The 95% confidence
     interval comes from 10 perturbation draws (new burst positions and noise values).],
 ) <tab:asr>
 ]

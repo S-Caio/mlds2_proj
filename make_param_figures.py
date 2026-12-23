@@ -2,9 +2,10 @@
 make_param_figures.py -- line charts of attack success rate (hit windows) against one noise parameter, with one
 line per value of the other: a simpler alternative to the α × β heatmaps of plot_asr.py.
 
-    python make_param_figures.py [--beta0] [--out-dir DIR]
+    python make_param_figures.py [--no-beta0] [--out-dir DIR]
 
---beta0 adds β = 0 (symmetric noise, output/replicates/beta0) as a line (x = α) or a separate point (x = β).
+β = 0 (symmetric noise, output/replicates/beta0) is a gray line (x = α) or a point (x = β, axis to scale);
+--no-beta0 leaves it out and compresses the β axis instead.
 
 Charts:
     split by sensor  (1 x 2 panels: accelerometer | gyroscope; mean over the 8 models and the channel sets)
@@ -27,8 +28,8 @@ Colours (dataviz default palette, checked with its validate_palette.py --ordinal
     β is two-sided -> diverging: red for β < 0, blue for β > 0, darker = larger |β|.
     α is ordered   -> one blue ramp, darker = heavier tails; α = 2 (Gaussian) is the gray reference line
                       (seven blue steps cannot all be told apart).
-No β between -0.6 and 0.6 was tested: β lines are not drawn across that gap, and the β axis is compressed
-there (shaded 'not tested' band).
+Tested β: 0, ±0.6, ±0.8, ±1. With --no-beta0, β lines are not drawn across the gap between -0.6 and 0.6, and the
+β axis is compressed there (shaded 'not tested' band).
 """
 import argparse
 import os
@@ -45,7 +46,7 @@ from make_scale_figures import INK, INK2, MODELS, NICE, SENSORS, style
 FIG = "texts/figures"
 ALPHAS = [2.0, 1.75, 1.5, 1.25, 1.0, 0.75, 0.5]
 TREES = [m for m in MODELS if NICE[m[1]] in ("Random forest", "XGBoost")]
-BETAS = [-1.0, -0.8, -0.6, 0.6, 0.8, 1.0]                  # main() adds 0 with --beta0
+BETAS = [-1.0, -0.8, -0.6, 0.6, 0.8, 1.0]                  # main() adds 0 unless --no-beta0
 LEGEND_BETAS = [-0.6, 0.6, -0.8, 0.8, -1.0, 1.0]
 
 ALPHA_COL = dict(zip(ALPHAS, ["#8c8c8c", "#84b9f3", "#519ced", "#257de0", "#1d6ac6", "#1757ac", "#0e3d7e"]))
@@ -67,7 +68,7 @@ def band_line(ax, x, t, **line):
 def whisker_line(ax, x, t, **line):
     """Thin line through the means; each measured point is its 95% CI drawn as a capped whisker (no round marker:
     the intervals are narrower than one, so it would hide them)."""
-    ax.plot(x, t["mean"], zorder=2, **line, **(dict(marker="_", markersize=6) if len(t) == 1 else {}))
+    ax.plot(x, t["mean"], zorder=2, **line)
     ax.errorbar(x, t["mean"], yerr=t["half"], fmt="none", ecolor=line["color"], elinewidth=0.9, capsize=2.2, capthick=0.9,
                 zorder=3)
 
@@ -86,13 +87,14 @@ GAP = 0.4   # each side of β is shifted towards 0 by this much: the untested (�
 
 
 def beta_x(b):
-    gap = GAP / 2 if 0.0 in BETAS else GAP         # room for the point at 0
-    return 0 if b == 0 else b + gap if b < 0 else b - gap
+    if 0.0 in BETAS:                               # with a point at 0 the axis is to scale
+        return b
+    return b + GAP if b < 0 else b - GAP
 
 
 def beta_sides(y):
-    """Pieces of a line against β that are drawn separately (no line across untested values)."""
-    return [side for side in (y[y.index < 0], y[y.index == 0], y[y.index > 0]) if len(side)]
+    """Pieces of a line against β that are drawn separately: one line with β = 0, else none across the gap."""
+    return [y] if 0.0 in BETAS else [y[y.index < 0], y[y.index > 0]]
 
 
 def beta_panel(ax, sub):
@@ -108,14 +110,13 @@ def beta_panel(ax, sub):
 def beta_axis(ax, sparse_ticks=False):
     ax.set_xticks([beta_x(b) for b in BETAS])
     lab = [f"{b:g}".replace("-", "−") for b in BETAS]
-    if sparse_ticks:   # small panels: label the ends of each side only
-        lab = [l if abs(b) in (0.0, 0.6, 1.0) else "" for l, b in zip(lab, BETAS)]
-    ax.set_xticklabels(lab)
-    if 0.0 in BETAS:
-        for c in (-0.2, 0.2):
-            ax.axvspan(c - 0.1, c + 0.1, color="#f0f0f0", zorder=0, linewidth=0)
-        ax.text(0, 97, "", ha="center", va="top")            # the bands are explained in the caption
+    if 0.0 in BETAS:                                # to scale: label what fits, tick every measured value
+        wide = ax.get_subplotspec().get_gridspec().ncols <= 2
+        ax.set_xticklabels([l if abs(b) in ((0, 0.6, 1) if wide else (0, 1)) else "" for l, b in zip(lab, BETAS)])
         return
+    if sparse_ticks:   # small panels: label the ends of each side only
+        lab = [l if abs(b) in (0.6, 1.0) else "" for l, b in zip(lab, BETAS)]
+    ax.set_xticklabels(lab)
     ax.axvspan(-0.12, 0.12, color="#f4f4f4", zorder=0, linewidth=0)
     ax.text(0, 97, "not\ntested", ha="center", va="top", fontsize=5.5, color=INK2, linespacing=1.0)
 
@@ -204,7 +205,7 @@ def by_model_sensor(d, x, zoom=None):
                 ax.set_ylim(lo, hi)
                 ax.set_yticks(range(lo, hi + 1, 10))
                 if x == "beta":
-                    ax.texts[-1].set_y(lo + 0.97 * (hi - lo))        # "not tested" label
+                    [t_.set_y(lo + 0.97 * (hi - lo)) for t_ in ax.texts]        # "not tested" label
                 ax.plot([0, 0], [0.035, 0.065], transform=ax.transAxes, linestyle="none", clip_on=False, zorder=5,
                         marker=[(-1, -0.5), (1, 0.5)], markersize=6, color=INK2, markeredgewidth=0.8)
             if k == 0:
@@ -251,7 +252,7 @@ def acc_zoom(d, x, models=MODELS[:4], lo=70, hi=90):
             ax.set_xticks([2, 1.5, 1, 0.5])
         else:
             beta_axis(ax, sparse_ticks=True)
-            ax.texts[-1].set_y(lo + 0.97 * (hi - lo))                # "not tested" label, inside the cut axis
+            [t_.set_y(lo + 0.97 * (hi - lo)) for t_ in ax.texts]                # "not tested" label, inside the cut axis
         ax.set_ylim(lo, hi)
         ax.set_yticks(range(lo, hi + 1, 5))
         ax.set_title(NICE[a], fontsize=8, color=INK)
@@ -294,7 +295,7 @@ def zoom_trees(d, x, limits={"acc": (30, 65, 5), "gyro": (3, 9, 1)}):
                 ax.set_xticks([2, 1.5, 1, 0.5])
             else:
                 beta_axis(ax, sparse_ticks=True)
-                ax.texts[-1].set_y(lo + 0.97 * (hi - lo))            # "not tested" label, inside the cut axis
+                [t_.set_y(lo + 0.97 * (hi - lo)) for t_ in ax.texts]            # "not tested" label, inside the cut axis
             ax.set_ylim(lo, hi)
             ax.set_yticks(range(lo, hi + 1, step))
             if k == 0:
@@ -357,11 +358,11 @@ def beta_symmetry(d):
 def main():
     global FIG
     ap = argparse.ArgumentParser()
-    ap.add_argument("--beta0", action="store_true", help="include β = 0")
+    ap.add_argument("--no-beta0", action="store_true", help="leave out β = 0")
     ap.add_argument("--out-dir", default=FIG)
     args = ap.parse_args()
     FIG = args.out_dir
-    if args.beta0:
+    if not args.no_beta0:
         BETAS.insert(3, 0.0)
     plt.rcParams["figure.constrained_layout.use"] = True
     os.makedirs(FIG, exist_ok=True)
